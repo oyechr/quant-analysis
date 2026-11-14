@@ -2,7 +2,7 @@
 CLI Interface for Quantitative Analysis Tool
 
 Provides subcommands: report, score, screen, vet, compare, chat, discover, watch,
-import-portfolio, review, rebalance, watchlist, changes, journal, backtest
+import-portfolio, review, rebalance, watchlist, changes, journal, snapshot, backtest
 Install with: pip install -e .
 Usage: quant report AAPL
 
@@ -15,7 +15,7 @@ from pathlib import Path
 import click
 
 from ..paths import DATA_DIR, WATCHLIST
-from . import analyze, backtest, chat, find, portfolio, track
+from . import analyze, backtest, chat, find, portfolio, snapshot, track
 from .common import configure_logging
 
 
@@ -70,6 +70,7 @@ COMMANDS = (
     track.watchlist,
     track.changes,
     track.journal,
+    snapshot.snapshot,
     backtest.backtest,
 )
 for _command in COMMANDS:

@@ -1,7 +1,7 @@
 """
 Shared fixtures.
 
-`fake_market` replaces yfinance.Ticker, Industry and Sector (the network
+`fake_market` replaces yfinance.Ticker, Industry, Sector and screen (the network
 boundary) with a synthetic in-memory market so the real DataFetcher, cache,
 analyzers, and scorer run offline. `_isolated` (autouse) gives every test
 its own working directory and default settings, and blocks the network.
@@ -15,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from yfinance.exceptions import YFRateLimitError
 
 from src.config import AnalysisConfig, set_config
 from src.data_fetcher import RateLimitBackoff
@@ -30,12 +31,16 @@ class FakeMarket:
         self.calls: Counter[tuple[str, str]] = Counter()
         self.price_overrides: dict[str, pd.DataFrame] = {}
         self.failing: set[str] = set()
+        # Symbols (or exchange codes) Yahoo answers with HTTP 429
+        self.rate_limited: set[str] = set()
         self.info_overrides: dict[str, dict[str, Any]] = {}
         # symbol -> attribute (e.g. "cashflow", "income_stmt") -> value
         self.attribute_overrides: dict[str, dict[str, Any]] = {}
         # Yahoo industry/sector key -> top company symbols (yf.Industry/Sector(key).top_companies)
         self.industries: dict[str, list[str]] = {}
         self.sectors: dict[str, list[str]] = {}
+        # Yahoo exchange code (e.g. "OSL") -> the screener's quote rows
+        self.listings: dict[str, list[dict[str, Any]]] = {}
 
     def ticker(self, symbol: str) -> FakeTicker:
         return FakeTicker(symbol.upper(), self)
@@ -45,6 +50,21 @@ class FakeMarket:
 
     def sector(self, key: str) -> FakeGroup:
         return FakeGroup("sector", key, self)
+
+    def screen(self, query: Any, offset: int = 0, size: int = 100, **_: Any) -> dict[str, Any]:
+        """Stand-in for yf.screen with an exchange query: one page of the listing."""
+        exchange = next(
+            operand["operands"][1]
+            for operand in query.to_dict()["operands"]
+            if operand["operands"][0] == "exchange"
+        )
+        self.calls[("screen", exchange)] += 1
+        if exchange in self.rate_limited:
+            raise YFRateLimitError()
+        if exchange in self.failing:
+            raise ConnectionError(f"simulated outage for {exchange}")
+        rows = self.listings.get(exchange, [])
+        return {"quotes": rows[offset : offset + size], "total": len(rows)}
 
 
 class FakeGroup:
@@ -74,6 +94,8 @@ class FakeTicker:
 
     def _check(self, attr: str) -> None:
         self._market.calls[(attr, self.symbol)] += 1
+        if self.symbol in self._market.rate_limited:
+            raise YFRateLimitError()
         if self.symbol in self._market.failing:
             raise ConnectionError(f"simulated outage for {self.symbol}")
 
@@ -136,7 +158,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
     """
     monkeypatch.chdir(tmp_path)
     set_config(AnalysisConfig())
-    for name in ("Ticker", "Industry", "Sector"):
+    for name in ("Ticker", "Industry", "Sector", "screen"):
         monkeypatch.setattr(f"src.data_fetcher.yf.{name}", _no_yahoo)
     monkeypatch.setattr("src.data_fetcher._yahoo", RateLimitBackoff(sleep=lambda seconds: None))
     monkeypatch.setattr(socket.socket, "connect", _no_network)
@@ -159,6 +181,7 @@ def fake_market(monkeypatch: pytest.MonkeyPatch, default_config: AnalysisConfig)
     monkeypatch.setattr("src.data_fetcher.yf.Ticker", market.ticker)
     monkeypatch.setattr("src.data_fetcher.yf.Industry", market.industry)
     monkeypatch.setattr("src.data_fetcher.yf.Sector", market.sector)
+    monkeypatch.setattr("src.data_fetcher.yf.screen", market.screen)
     return market
 
 

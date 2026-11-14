@@ -2,8 +2,9 @@
 Ticker Universes
 
 Resolves what to screen: built-in index lists (fetched from Nasdaq's
-constituent API or Wikipedia, then cached), the latest `quant discover`
-consensus picks, a ticker file, or literal tickers.
+constituent API or Wikipedia, then cached), whole exchanges (Yahoo's
+screener), the latest `quant discover` consensus picks, a ticker file, or
+literal tickers.
 """
 
 import json
@@ -19,6 +20,7 @@ import pandas as pd
 import requests
 
 from ..config import get_config
+from ..data_fetcher import exchange_listing
 from ..tracking.watchlist import DEFAULT_WATCHLIST, load_watchlist
 from ..utils.files import atomic_write_text
 
@@ -93,6 +95,36 @@ BUILTIN_INDEXES: dict[str, IndexSource] = {
     ),
 }
 
+
+@dataclass(frozen=True)
+class ExchangeSource:
+    """A whole exchange, as Yahoo's screener lists it (region and exchange are Yahoo's codes)."""
+
+    name: str
+    description: str
+    region: str
+    exchange: str
+    yahoo_suffix: str
+    min_expected: int  # sanity check against a truncated listing
+
+
+# Small and mid caps included, which the index lists leave out
+EXCHANGE_LISTS: dict[str, ExchangeSource] = {
+    "oslo": ExchangeSource("oslo", "Every share Yahoo lists in Oslo", "no", "OSL", ".OL", 100),
+    "stockholm": ExchangeSource(
+        "stockholm", "Every share Yahoo lists in Stockholm", "se", "STO", ".ST", 200
+    ),
+    "copenhagen": ExchangeSource(
+        "copenhagen", "Every share Yahoo lists in Copenhagen", "dk", "CPH", ".CO", 80
+    ),
+    "helsinki": ExchangeSource(
+        "helsinki", "Every share Yahoo lists in Helsinki", "fi", "HEL", ".HE", 80
+    ),
+}
+UNIVERSE_GROUPS: dict[str, tuple[str, ...]] = {
+    "nordic": ("oslo", "stockholm", "copenhagen", "helsinki"),
+}
+
 DISCOVER_UNIVERSE = "discover"
 WATCHLIST_UNIVERSE = "watchlist"
 
@@ -112,6 +144,8 @@ class Universe:
 def list_universes() -> dict[str, str]:
     """Built-in universe names and descriptions (for --help / listings)."""
     names = {name: src.description for name, src in BUILTIN_INDEXES.items()}
+    names.update({name: src.description for name, src in EXCHANGE_LISTS.items()})
+    names.update({name: " + ".join(members) for name, members in UNIVERSE_GROUPS.items()})
     names[DISCOVER_UNIVERSE] = "Consensus picks from the latest `quant discover` run"
     names[WATCHLIST_UNIVERSE] = f"Tickers in {DEFAULT_WATCHLIST} (`quant watchlist add`)"
     return names
@@ -123,17 +157,24 @@ def resolve_universe(
     use_cache: bool = True,
     fetch_text: Callable[[str], str] | None = None,
     watchlist_path: Path = Path(DEFAULT_WATCHLIST),
+    max_age_hours: float | None = None,
 ) -> Universe:
     """
     Resolve universe specs into a de-duplicated ticker list (order preserved).
 
     Each spec is one of:
       - a built-in index name (sp500, sp100, nasdaq100, obx)
+      - a whole exchange (oslo, stockholm, copenhagen, helsinki) or "nordic" for all four
       - "discover": overlap tickers from data/_discovery/discovery_result.json
       - "watchlist": the tickers in `watchlist_path`
       - a path to a ticker file (one per line or comma-separated; '#' comments;
         CSV with a ticker/symbol column also works)
       - otherwise, a literal ticker symbol
+
+    Args:
+        max_age_hours: Refetch an index or exchange list cached longer ago
+            than this, even within the 'universe' TTL (the monthly snapshot
+            wants this month's listing)
 
     Raises:
         ValueError: If a built-in or discover universe can't be loaded
@@ -146,8 +187,20 @@ def resolve_universe(
         key = spec.strip().lower()
         if key in BUILTIN_INDEXES:
             tickers.extend(
-                load_index(BUILTIN_INDEXES[key], data_dir, use_cache, fetch_text=fetch_text)
+                load_index(
+                    BUILTIN_INDEXES[key],
+                    data_dir,
+                    use_cache,
+                    fetch_text=fetch_text,
+                    max_age_hours=max_age_hours,
+                )
             )
+            sources.append(key)
+        elif key in EXCHANGE_LISTS or key in UNIVERSE_GROUPS:
+            for name in UNIVERSE_GROUPS.get(key, (key,)):
+                tickers.extend(
+                    load_exchange(EXCHANGE_LISTS[name], data_dir, use_cache, max_age_hours)
+                )
             sources.append(key)
         elif key == DISCOVER_UNIVERSE:
             tickers.extend(load_discover_tickers(data_dir))
@@ -177,6 +230,7 @@ def load_index(
     data_dir: str = "data",
     use_cache: bool = True,
     fetch_text: Callable[[str], str] | None = None,
+    max_age_hours: float | None = None,
 ) -> list[str]:
     """
     Load index constituents, using a cached copy when younger than the
@@ -185,12 +239,11 @@ def load_index(
 
     Args:
         fetch_text: Override for HTTP GET (url -> body); used by tests.
+        max_age_hours: A tighter age limit than the TTL, if given.
     """
     cache_file = Path(data_dir) / "_universes" / f"{source.name}.json"
     cached = _read_universe_cache(cache_file)
-    ttl_hours = (get_config().cache_ttl_hours or {}).get("universe", 0)
-
-    if use_cache and cached and _cache_age_hours(cached) < (ttl_hours or float("inf")):
+    if use_cache and cached and _is_current(cached, max_age_hours):
         return list(cached["tickers"])
 
     attempts: list[tuple[str, Callable[[str, IndexSource], list[str]]]] = []
@@ -207,14 +260,7 @@ def load_index(
             failures.append(f"{url}: {e}")
             continue
 
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(
-            cache_file,
-            json.dumps(
-                {"source": url, "fetched_at": datetime.now().isoformat(), "tickers": tickers},
-                indent=2,
-            ),
-        )
+        _write_universe_cache(cache_file, url, tickers)
         return tickers
 
     if cached:
@@ -225,6 +271,54 @@ def load_index(
         + "\n  ".join(failures)
         + "\nPass a ticker file instead, e.g. `quant screen my_tickers.txt`."
     )
+
+
+def load_exchange(
+    source: ExchangeSource,
+    data_dir: str = "data",
+    use_cache: bool = True,
+    max_age_hours: float | None = None,
+) -> list[str]:
+    """
+    Every share on an exchange, from Yahoo's screener, cached like the index
+    lists ('universe' TTL, and an expired cache when the refresh fails).
+
+    Left out: Yahoo's rows that aren't equities, that carry another
+    exchange's suffix, or that have no market cap (bonds and duplicate lines).
+    """
+    cache_file = Path(data_dir) / "_universes" / f"{source.name}.json"
+    cached = _read_universe_cache(cache_file)
+    if use_cache and cached and _is_current(cached, max_age_hours):
+        return list(cached["tickers"])
+
+    try:
+        quotes = exchange_listing(source.region, source.exchange)
+        equities = [q for q in quotes if q.get("quoteType", "EQUITY") == "EQUITY"]
+        # Yahoo lists bonds and second order-book lines as equities too (two
+        # thirds of Oslo's rows); only a company has a market cap. Should the
+        # screener stop sending the field, every row is kept.
+        companies = [q for q in equities if (q.get("marketCap") or 0) > 0]
+        rows = companies if len(companies) >= source.min_expected else equities
+        symbols = [str(quote["symbol"]).upper() for quote in rows]
+        tickers = list(dict.fromkeys(s for s in symbols if s.endswith(source.yahoo_suffix)))
+        if len(tickers) < source.min_expected:
+            raise ValueError(f"expected at least {source.min_expected} shares, got {len(tickers)}")
+    except Exception as e:
+        if cached:
+            logger.warning(f"Could not refresh {source.name} ({e}); using cached list")
+            return list(cached["tickers"])
+        raise ValueError(
+            f"Could not load the {source.name} universe from Yahoo's screener: {e}\n"
+            "Pass a ticker file instead, e.g. `quant screen my_tickers.txt`."
+        ) from e
+
+    _write_universe_cache(
+        cache_file,
+        f"Yahoo screener {source.region}/{source.exchange} "
+        f"({len(companies)} of {len(equities)} rows with a market cap)",
+        tickers,
+    )
+    return tickers
 
 
 def parse_nasdaq_list(text: str, source: IndexSource) -> list[str]:
@@ -382,6 +476,17 @@ def _http_get(url: str) -> str:
     return response.text
 
 
+def _write_universe_cache(cache_file: Path, source: str, tickers: list[str]) -> None:
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        cache_file,
+        json.dumps(
+            {"source": source, "fetched_at": datetime.now().isoformat(), "tickers": tickers},
+            indent=2,
+        ),
+    )
+
+
 def _read_universe_cache(cache_file: Path) -> dict | None:
     if not cache_file.exists():
         return None
@@ -390,6 +495,13 @@ def _read_universe_cache(cache_file: Path) -> dict | None:
         return data
     except json.JSONDecodeError, OSError:
         return None
+
+
+def _is_current(cached: dict, max_age_hours: float | None = None) -> bool:
+    """Within the 'universe' TTL (0 = never expires) and `max_age_hours`, if given."""
+    ttl_hours = (get_config().cache_ttl_hours or {}).get("universe", 0)
+    limit = min(ttl_hours or float("inf"), float("inf") if max_age_hours is None else max_age_hours)
+    return _cache_age_hours(cached) < limit
 
 
 def _cache_age_hours(cached: dict) -> float:

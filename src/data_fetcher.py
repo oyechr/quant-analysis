@@ -26,6 +26,29 @@ logger = logging.getLogger(__name__)
 
 # Bump when get_ticker_info extracts new fields, so older cached info is refetched
 INFO_CACHE_VERSION = 4
+# Throttled, Yahoo answers `info` with a near-empty dict instead of an error
+MIN_INFO_FIELDS = 5
+
+STATEMENT_KEYS = (
+    "income_stmt_quarterly",
+    "income_stmt_annual",
+    "balance_sheet_quarterly",
+    "balance_sheet_annual",
+    "cash_flow_quarterly",
+    "cash_flow_annual",
+)
+EARNINGS_KEYS = ("earnings_history", "earnings_dates")
+ESTIMATE_KEYS = (
+    "earnings_estimate",
+    "revenue_estimate",
+    "eps_trend",
+    "eps_revisions",
+    "growth_estimates",
+)
+
+# Yahoo's screener returns at most this many rows per request
+LISTING_PAGE_SIZE = 250
+LISTING_MAX_PAGES = 20
 
 _PRICE_COLUMNS = ("Open", "High", "Low", "Adj Close")
 
@@ -160,7 +183,57 @@ class RateLimitBackoff:
 _yahoo = RateLimitBackoff()
 
 
-def _is_rate_limit(e: Exception) -> bool:
+def serialize_statements(frames: dict[str, pd.DataFrame]) -> dict[str, Any]:
+    """Statements as the cache and the snapshot archive store them: {date: {row: value}}."""
+    return {k: dataframe_to_json_dict(v) if not v.empty else {} for k, v in frames.items()}
+
+
+def serialize_records(frames: dict[str, pd.DataFrame]) -> dict[str, Any]:
+    """Row-shaped frames (earnings, estimates) as lists of records, the index kept as a column."""
+    return {k: dataframe_to_records(v) if not v.empty else [] for k, v in frames.items()}
+
+
+def deserialize_frames(stored: Any, keys: tuple[str, ...]) -> dict[str, pd.DataFrame]:
+    """The frames back from either stored shape; a missing key is an empty frame."""
+    stored = stored if isinstance(stored, dict) else {}
+    return {k: pd.DataFrame(stored.get(k) or {}) for k in keys}
+
+
+def exchange_listing(region: str, exchange: str) -> list[dict[str, Any]]:
+    """
+    Every equity Yahoo lists on one exchange, from its screener.
+
+    Args:
+        region: Yahoo's region code, e.g. "no"
+        exchange: Yahoo's exchange code, e.g. "OSL"
+
+    Returns:
+        Yahoo's quote rows (each has a `symbol`), in ticker order
+    """
+    query = yf.EquityQuery(
+        "and",
+        [yf.EquityQuery("eq", ["region", region]), yf.EquityQuery("eq", ["exchange", exchange])],
+    )
+    quotes: list[dict[str, Any]] = []
+    for page in range(LISTING_MAX_PAGES):
+
+        def fetch(offset: int = page * LISTING_PAGE_SIZE) -> Any:  # yfinance is untyped
+            # Ticker order, so the pages don't shift while they're being read
+            return yf.screen(
+                query, offset=offset, size=LISTING_PAGE_SIZE, sortField="ticker", sortAsc=True
+            )
+
+        result = _yahoo.call(fetch, f"{exchange} listing") or {}
+        rows = [q for q in result.get("quotes") or [] if isinstance(q, dict) and q.get("symbol")]
+        quotes.extend(rows)
+        total = result.get("total")
+        if len(rows) < LISTING_PAGE_SIZE or (isinstance(total, int) and len(quotes) >= total):
+            break
+    return quotes
+
+
+def is_rate_limit(e: Exception) -> bool:
+    """Whether a failed Yahoo call was throttling (HTTP 429)."""
     if isinstance(e, YFRateLimitError):
         return True
     message = str(e).lower()
@@ -330,7 +403,7 @@ class DataFetcher:
             return ConnectionError(
                 f"Request timeout for {ticker}. Yahoo Finance may be slow or unreachable."
             )
-        if _is_rate_limit(e):
+        if is_rate_limit(e):
             return RuntimeError(
                 "Yahoo Finance rate limit exceeded. Please wait a few minutes before retrying."
             )
@@ -369,7 +442,7 @@ class DataFetcher:
             # Validate we got meaningful data (callers decide whether it matters:
             # a delisted name in a Yahoo peer list shouldn't warn). Throttled,
             # Yahoo answers with a near-empty dict, so an expired cache wins.
-            if not info or len(info) < 5:
+            if not info or len(info) < MIN_INFO_FIELDS:
                 stale = self._load_json_cache(cache_file, ignore_ttl=True)
                 if stale:
                     logger.warning(f"Info for {ticker} came back nearly empty; using expired cache")
@@ -455,6 +528,27 @@ class DataFetcher:
             logger.info("Returning empty dict to allow other sections to continue")
             return {}
 
+    def get_raw_info(self, ticker: str) -> dict[str, Any]:
+        """
+        Yahoo's whole `info` dict, as served now (never cached).
+
+        `get_ticker_info` keeps the fields the analysis reads; the snapshot
+        archive keeps everything, since a field nobody reads today can't be
+        fetched for a past date later.
+
+        Returns:
+            The dict, or {} when Yahoo has next to nothing for the symbol
+
+        Raises:
+            YFRateLimitError: still throttled after the retries
+            Exception: any other failed fetch
+        """
+        ticker = ticker.upper()
+        info = _yahoo.call(lambda: yf.Ticker(ticker).info, f"{ticker} info")
+        if not isinstance(info, dict) or len(info) < MIN_INFO_FIELDS:
+            return {}
+        return dict(info)
+
     def fetch_fundamentals(self, ticker: str, use_cache: bool = True) -> dict[str, pd.DataFrame]:
         """
         Fetch fundamental financial statements
@@ -467,14 +561,6 @@ class DataFetcher:
             Dictionary with keys: 'income_stmt', 'balance_sheet', 'cash_flow'
             Each containing quarterly and annual DataFrames
         """
-        keys = [
-            "income_stmt_quarterly",
-            "income_stmt_annual",
-            "balance_sheet_quarterly",
-            "balance_sheet_annual",
-            "cash_flow_quarterly",
-            "cash_flow_annual",
-        ]
 
         def fetch_fn(stock):
             return {
@@ -491,11 +577,9 @@ class DataFetcher:
             resource_name="fundamentals",
             cache_filename="fundamentals.json",
             fetch_fn=fetch_fn,
-            serialize_fn=lambda r: {
-                k: dataframe_to_json_dict(v) if not v.empty else {} for k, v in r.items()
-            },
-            deserialize_fn=lambda c: {k: pd.DataFrame(c.get(k, {})) for k in keys},
-            empty_result={k: pd.DataFrame() for k in keys},
+            serialize_fn=serialize_statements,
+            deserialize_fn=lambda c: deserialize_frames(c, STATEMENT_KEYS),
+            empty_result={k: pd.DataFrame() for k in STATEMENT_KEYS},
             use_cache=use_cache,
         )
 
@@ -587,7 +671,6 @@ class DataFetcher:
         Returns:
             Dictionary with 'earnings_history' and 'earnings_dates' DataFrames
         """
-        keys = ["earnings_history", "earnings_dates"]
 
         def fetch_fn(stock):
             return {
@@ -604,11 +687,43 @@ class DataFetcher:
             resource_name="earnings",
             cache_filename="earnings.json",
             fetch_fn=fetch_fn,
-            serialize_fn=lambda r: {
-                k: dataframe_to_records(v) if not v.empty else [] for k, v in r.items()
-            },
-            deserialize_fn=lambda c: {k: pd.DataFrame(c.get(k, {})) for k in keys},
-            empty_result={k: pd.DataFrame() for k in keys},
+            serialize_fn=serialize_records,
+            deserialize_fn=lambda c: deserialize_frames(c, EARNINGS_KEYS),
+            empty_result={k: pd.DataFrame() for k in EARNINGS_KEYS},
+            use_cache=use_cache,
+        )
+
+    def fetch_estimates(self, ticker: str, use_cache: bool = True) -> dict[str, pd.DataFrame]:
+        """
+        Fetch the analyst consensus: EPS and revenue estimates, the EPS trend
+        (the estimate 7 to 90 days ago), revisions and growth estimates
+
+        Yahoo serves only today's consensus, so the snapshot archive is the
+        only record of what it was. Thin or empty for small listings.
+
+        Args:
+            ticker: Stock ticker symbol
+            use_cache: Whether to use cached data
+
+        Returns:
+            Dictionary with one DataFrame per ESTIMATE_KEYS entry, a row per period
+        """
+
+        def fetch_fn(stock):
+            frames = {key: getattr(stock, key, None) for key in ESTIMATE_KEYS}
+            return {
+                key: frame if isinstance(frame, pd.DataFrame) else pd.DataFrame()
+                for key, frame in frames.items()
+            }
+
+        return self._fetch_resource(
+            ticker=ticker,
+            resource_name="estimates",
+            cache_filename="estimates.json",
+            fetch_fn=fetch_fn,
+            serialize_fn=serialize_records,
+            deserialize_fn=lambda c: deserialize_frames(c, ESTIMATE_KEYS),
+            empty_result={k: pd.DataFrame() for k in ESTIMATE_KEYS},
             use_cache=use_cache,
         )
 

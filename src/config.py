@@ -16,6 +16,7 @@ DEFAULT_CACHE_TTL_HOURS: dict[str, float] = {
     "prices": 12,  # daily bars; refresh after each session
     "info": 24,  # price-dependent ratios (P/E, market cap)
     "earnings": 72,
+    "estimates": 72,  # analyst consensus (the snapshot archive)
     "analyst_ratings": 72,
     "dividends": 168,
     "fundamentals": 168,  # statements change quarterly, refresh weekly around earnings
@@ -103,6 +104,13 @@ class AnalysisConfig:
     # Optional (https://www.openfigi.com/api): CUSIP -> ticker lookups run
     # 100 per request instead of 10, at 10x the rate
     openfigi_api_key: str | None = field(default=None, repr=False)
+
+    # ==================== Snapshot archive ====================
+    # What `quant snapshot` captures when no universe is given
+    snapshot_universes: list[str] = field(default_factory=lambda: ["oslo"])
+    # Where the archive lives; None = <output-dir>/_snapshots. It can't be
+    # fetched again later, so point it at a folder that is backed up
+    snapshot_dir: str | None = None
 
     # Validation sets
     valid_periods: set[str] | None = None

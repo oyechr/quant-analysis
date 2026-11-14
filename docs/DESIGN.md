@@ -1,0 +1,115 @@
+# Design notes
+
+What is built, the decisions behind it, and its known limits, by area. For the plan ahead see [ROADMAP.md](ROADMAP.md); for setup, conventions and the module map see [DEVELOPMENT.md](DEVELOPMENT.md); for using the tool see the [README](../README.md).
+
+Each note is the current state, not the story of how it got there. The phase-by-phase build log up to 14 November 2026 is in git (`git show e60dabf:docs/ROADMAP.md`), and the findings of the November 2026 code review are in [REVIEW-2026-11.md](REVIEW-2026-11.md).
+
+## Phases
+
+| Phase | What it added | Finished |
+|-------|---------------|----------|
+| 0 | Compute/render split (`pipeline.analyze_ticker`), cache expiry, home benchmarks | 2026-09 |
+| 1 | `quant screen`: universes, two-stage screen | 2026-09 |
+| 2, 2b-2d | `quant vet`: red flags, peers, 13F ownership, verdict, currency conversion, the DCF rewrite | 2026-10-22 |
+| 3 | `quant import-portfolio`, `quant review` | 2026-10-22 |
+| 4 | Watchlist, score history, `quant changes` | 2026-10-24 |
+| 5 | Price-only backtest; the signal bands documented as rules of thumb | 2026-10-23 |
+| 6, 6b | Cleanup; a correctness review of the decision code (10 fixes) | 2026-10-24 |
+| 7 | Exposure, equal-risk targets, `quant rebalance` | 2026-10-25 |
+| S1 | Daily `changes` task with a notification; the decision journal | 2026-11-05 |
+| R | Best-practice review, batches A-I (about 100 findings) | 2026-11-14 |
+| S2 | Snapshot archive, exchange-wide universes | 2026-11-14 |
+
+## Data
+
+- **One source:** Yahoo Finance through yfinance. The free tiers of FMP, Finnhub and Alpha Vantage cover Oslo poorly; Børsdata and EODHD need a paid plan; SEC XBRL is free but US-only (Phase 8 uses it). Nordnet's API is closed to private customers, so holdings come from its export files.
+- **Cache:** `data/TICKER/cache/`, with an expiry per resource (`cache_ttl_hours`). A failed refresh falls back to the expired cache, and `fetcher.freshness(ticker)` reports each resource's real fetch time, so stale data is flagged and never silent.
+- **Empty is usually failure.** Throttled, yfinance returns empty statements or a near-empty `info` instead of raising. An all-empty refresh keeps the older cache; an all-empty first fetch is trusted for only 12 hours. (Seen live: one throttled run scored all 37 holdings without fundamentals.)
+- **Rate limits:** every Yahoo call goes through one shared `RateLimitBackoff`: 3 retries on HTTP 429, exponential with jitter, and one pause shared by all threads.
+- **Price bars:** daily bars carry tz-naive trading dates on both the fresh and the cached path (`normalize_bar_index`). A bar with a non-positive Open/High/Low takes its Close; one without a positive Close is dropped (funds' NAV series).
+- **Currencies:** statements are converted into the listing currency once, in the pipeline (`utils/fx.py`); the cache keeps the original. Yahoo's own ratios mix currencies (a NOK market cap over USD revenue), so `adjust_info_ratios` corrects them for the target and for every peer. London listings: prices in pence, Yahoo's market cap in pounds (`market_cap_in_listing_units`). Yahoo's `freeCashflow` is never corrected, because its currency isn't consistent.
+- **Units:** Yahoo's `debtToEquity` and dividend yield are percentages. ROE can exceed 100%; it is never guessed from its size.
+- **Symbols and files:** `utils.files.ticker_dir` is the one way from a symbol to a folder (it rejects path characters). Every write is atomic (`atomic_write_text`).
+- **Universes** (`screening/universe.py`): index lists from Nasdaq's API or Wikipedia (`sp500`, `sp100`, `nasdaq100`, `obx`); whole exchanges from Yahoo's screener (`oslo`, `stockholm`, `copenhagen`, `helsinki`, `nordic`), keeping only rows with a market cap, since Yahoo also lists bonds and second order-book lines as equities; `discover`, `watchlist`, ticker files and literal tickers. Lists are cached for 30 days.
+
+## Scoring
+
+- **Composite:** four dimensions (default weights: technical 25%, fundamental 30%, risk 20%, valuation 25%), each a weighted set of sub-scores on 0-100. A dimension with no data is left out; one with under half its inputs counts proportionally less (`coverage_weight`). The signal comes from the score rounded to whole points.
+- **Bands are rules of thumb** (Buy from 65, Hold from 50, Sell from 35). Phase 5 found no edge in the price-only half; the other half is untested until Phase 8. The `SignalThresholds` docstring says so.
+- **Curves:** every sub-score goes through `dimensions._piecewise` (linear between points, flat beyond), so there are no jumps at a threshold.
+- **Which models apply** is one function, `applicable_quality_models`, shared by the scorer and the red flags: banks and insurers get Piotroski only and skip every cash-flow measure; utilities skip Altman. Altman's original Z is used for industrials, materials and energy, and Z'' for the rest. Beneish is skipped when sales more than tripled, and a partial Beneish (under 5 of 8 inputs) is unscored.
+- **Free cash flow** has one definition, `utils.financial.free_cash_flow` (Yahoo's row, else operating cash flow minus capex).
+- **Technical:** a cross (MACD, SMA 50/200) scores on the bar it happens, not for as long as the state lasts. Indicator columns have stable keys (`RSI`, not `RSI_14`).
+- **Errors are recorded,** not swallowed: `ScoringResult.errors` names a dimension the scorer failed on, and `vet` shows it.
+- **Peer-relative P/E:** only `vet` rescales the P/E cutoffs around the peer median (4 or more peers). `VetResult.base_scoring` keeps the score from before that, and it is what the score history stores, so every row is comparable.
+
+## Valuation
+
+- **DCF** (`dcf_enterprise_value`, shared by the DCF, the Monte Carlo and the reverse DCF): starting FCF growth is the 3-year CAGR clamped to -10%..+20%, fading linearly to 2.5% over 10 years, then a Gordon terminal value. The discount rate is a WACC: CAPM cost of equity (risk-free rate, 5% equity premium, Blume-adjusted beta) and after-tax cost of debt. Net debt comes from the balance sheet.
+- **Reverse DCF:** the starting growth that the price implies; `vet` prints it.
+- **DDM:** Gordon growth at the cost of equity, growth capped at 4%. A dividend not paid within 1.5 of its usual intervals counts as suspended.
+- **Banks and insurers:** no DCF or Monte Carlo anywhere (fair value, trade levels, scoring); analyst targets and the DDM only.
+- **Known limits:** the latest FCF is the base (cyclicals at a capex peak look expensive); Yahoo's FCF is after interest under US GAAP, so leveraged companies come out slightly low; the DDM is shown even where the payout is small.
+
+## Vetting
+
+- **Red flags** (`vetting/red_flags.py`): one function per rule, each with a test. A share count that jumped once and was otherwise flat is a medium "one-off issuance" (a merger), not high dilution.
+- **Peers:** one rule. `--peers` if given; otherwise Yahoo's industry list, filled from its sector list, limited to companies within 0.1x-10x of the target's size, other listings of the same company dropped. Yahoo's lists are mostly US, so Oslo comparisons want `--peers`.
+- **Verdict:** Pass (a high red flag, or a Sell signal), Look deeper (a Buy signal with at least Medium confidence), otherwise Watch. Reasons are short phrases, most decisive first.
+- **Signal flip prices** come from bisection over a repriced report (`verdict.reprice_report`).
+- **13F ownership** reads the `discover` cache; no network.
+
+## Portfolio
+
+- **Input:** `portfolio/portfolio.csv`, one row per account and instrument, built from Nordnet's holdings exports with `quant import-portfolio` and a name-to-ticker map. Gitignored, like everything under `portfolio/`.
+- **Actions** (`review.decide_action`, a pure function): Check (no data) > Exit (a Sell signal) > Review (a high red flag with a Hold or Buy signal: look into it before selling, because Altman and Beneish have known false positives) > Trim (overweight, or moving with a larger holding at 0.80 correlation or more) > Add (Look deeper and under target) > Hold. A fund is never Exit or Add.
+- **Exposure** (`exposure.py`): two years of weekly returns in NOK (daily closes in Oslo and New York aren't simultaneous, which understates their correlation), Ledoit-Wolf shrinkage towards constant correlation, risk contributions, beta against OSEBX and ACWI in NOK, and holdings-based factor tilts as weighted medians. A listing with under 78 weeks of history is left out and named.
+- **Targets** (`targets.py`): equal risk contribution over the free holdings, then position and sector caps from `portfolio/targets.toml` (10% and 35% by default), with per-ticker fixed targets and caps. Exits get 0; Review and Check holdings keep their weight.
+- **Rebalance** (`rebalance.propose_trades`, pure, in explicit steps): sell Exits, trim, fit the sector cap, buy Adds, then buy candidates that are Look deeper and don't move with a holding. Whole shares; trades under `min_trade` are dropped; each trade not made is noted with its reason.
+- **Accounts:** sales come from the ASK first; a buy of a non-EEA company is AF-only; a sale in the AF shows the estimated tax at 37.84% (signed, so losses offset gains; the shielding deduction is ignored). An account with no known type gets a warning, not a silent default.
+- **Not modelled:** trading costs and a no-trade band (Phase 10).
+
+## Tracking
+
+- **Watchlist:** `watchlist.toml`, one table per ticker (thesis, added, target, stop). Gitignored.
+- **Score history:** `data/_history/scores.csv`, one row per date, ticker and preset; written by every command that scores. No row without both a score and a price.
+- **`quant changes`:** rescoring against the latest row from an earlier day: signal changes, a score move of 3 or more, a dimension move of 5 or more, new or cleared red flags, price against target and stop, earnings within 14 days. Without tickers it covers the watchlist, the holdings and the open journal theses.
+- **Daily task:** `scripts/daily.ps1` on weekdays at 07:30 (`changes --save --notify`, then `snapshot`), with a Windows toast only when something is new.
+- **Journal:** `portfolio/journal.toml`, one `[[decision]]` per buy, add, trim or sell, with the score, signal and red flags at the time. A thesis is *broken* below its stop, under its minimum score, or on a Sell signal or high flag that wasn't there at the decision; *check* at its target or review date, or after a 10-point score drop. `journal lookback` compares each decision with its home benchmark.
+
+## Backtest (price-only)
+
+- **Method:** at each month-end, each ticker is scored on the 252 bars up to that day with the real `TechnicalAnalyzer`, `RiskMetrics` and `StockScorer`; forward returns run month-end to month-end, raw, against the home benchmark, and beta-adjusted. A test checks that later prices can't change earlier signals.
+- **Statistics:** per-month cross-sections first, then the mean over months with Newey-West errors: rank IC, top-minus-bottom quintile spread, hit rate, and returns per signal band.
+- **Result (sp100 and OBX, October 2021 to October 2026):** no edge in the composite, the technical or the risk score; momentum leaned positive within noise; low volatility lost, partly through low beta in a rising market. The weights were left unchanged then; Phase 8 reruns these signals under its decision rule.
+- **Limits:** today's index members (survivorship), no costs, and no fundamentals or valuation.
+
+## Discover (13F)
+
+- Eight filers' 13F-HR filings from SEC EDGAR. A quarter is its newest complete filing plus later "new holdings" amendments; the two latest quarters are compared. Rows are summed per CUSIP; options and bonds are dropped; a sold position counts as a sell, never as a holding.
+- CUSIPs map to tickers through OpenFIGI, with hits and dated misses cached. The filing cache is checked against EDGAR's filing list once a day.
+- Treat the output as idea generation: the data is 1-4 months old.
+
+## Chat
+
+- The model name picks the provider: `gemini-*` and `gemma-*` go to Google's OpenAI-compatible endpoint (the free default), `claude-*` to Anthropic, anything else to OpenAI. A failed or empty reply prints a readable error and is kept out of the history.
+- The context is one ticker's report, red flags, saved peers and last 12 score rows. Holdings are never sent.
+
+## Snapshot archive
+
+- **Why:** Yahoo serves only the latest restated statements and today's ratios and estimates. No free source has point-in-time fundamentals for Oslo or the Nordics, so the archive records them from now on, for the backtest in Phase 13.
+- **What a capture holds** (`snapshots.Capture`): Yahoo's whole `info` dict (not the subset `get_ticker_info` keeps; officers' names are dropped), the six statements in their reporting currency, the earnings history and dates, and the analyst estimates (`fetch_estimates`: EPS and revenue estimates, the EPS trend, revisions, growth). `fetched_at` gives each resource's real fetch time, which is its point-in-time date. Prices and dividends are left out: Yahoo keeps their history.
+- **Layout:** `<archive>/YYYY-MM/TICKER.json.gz` and `<archive>/YYYY-MM/_manifest.json`. The manifest lists every company of the month's universe with a status, so it also records who was listed. The statements are stored in the cache's shape and read back into the same frames the analyzers get.
+- **Companies and other lines:** a company is a share with a market cap (`is_company`). On the first Oslo run, all 191 lines with statements had one and 180 of the 183 without statements had none (bonds, second order-book lines). The archive holds companies only: for anything else one info request tells, nothing is stored, and the ticker goes to the manifest's `other_lines`, so later runs that month skip it. Funds are left out the same way.
+- **One capture per ticker per month, resumable:** *complete* tickers are skipped. A company without statements is *partial* (its info is stored) and is retried on up to `MAX_ATTEMPTS` (3) runs; a retry replaces the file only if statements turned up. A resource the fetcher could only serve from an expired cache (older than 7 days) is stored as missing, since it isn't this month's.
+- **Throttling stops the run** and doesn't use up tries: a rate-limit error that outlasts the backoff, or `THROTTLE_STREAK` (10) companies in a row without statements on their first try. The work is shuffled, so the listings that truly have no statements don't line up.
+- **Listing:** the run asks for a universe listing fetched this month (`resolve_universe(max_age_hours=...)`), so new listings aren't a month late.
+- **Location:** `data/_snapshots`, or `snapshot_dir` in config.json (set, to a OneDrive folder). Unlike the rest of `data/`, it can't be regenerated.
+- **Size and pace (first live run, 2026-11-14):** about 10 KB per company, 2-3 MB a month for Oslo. Yahoo throttled after about 200 tickers per run.
+
+## Tooling
+
+- **Checks:** ruff (E, F, W, I, B, C4, NPY, RUF, SIM, UP), mypy with `check_untyped_defs`, pytest with `strict` and `filterwarnings = ["error"]`. CI runs them on Ubuntu and Windows with `constraints.txt`.
+- **Tests are offline by construction:** an autouse fixture gives every test its own working directory and blocks Yahoo and sockets; `fake_market` supplies a synthetic Yahoo.
+- **Measuring what a scoring change does:** score the holdings from the cache (TTLs set to 0, no network, no history writes) with a scratchpad script, once in the working tree and once in a `git worktree` of the previous commit with `PYTHONPATH` set to it, and diff the two. Every scoring change since Batch C records its effect this way.
+- **Pre-commit** is a local-only config (ruff from the venv, a grep for Google API keys). It clones and builds nothing, because the first, standard setup set off the antivirus.

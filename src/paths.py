@@ -16,3 +16,7 @@ JOURNAL = "portfolio/journal.toml"
 # CUSIP -> ticker from OpenFIGI, written by `discover`, read by `vet`. Under
 # DATA_DIR. (The older cusip_map.json came from a name search and is ignored.)
 CUSIP_TICKERS = "_discovery/enrichment/cusip_tickers.json"
+
+# The monthly snapshot archive (`quant snapshot`). Under DATA_DIR, unless
+# `snapshot_dir` in config.json points somewhere that is backed up
+SNAPSHOTS = "_snapshots"

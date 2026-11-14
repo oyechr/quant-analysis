@@ -1,6 +1,6 @@
 # Development
 
-For working on the code. Using the tool is covered in the [README](../README.md); the plan and the design notes behind each phase are in [ROADMAP.md](ROADMAP.md).
+For working on the code. Using the tool is covered in the [README](../README.md); the plan ahead is in [ROADMAP.md](ROADMAP.md), and what is built, with the decisions behind it, in [DESIGN.md](DESIGN.md).
 
 ## Setup and checks
 
@@ -26,8 +26,8 @@ Chain them with `&&` locally, so a failure stops the rest. `ruff check --fix` an
 ## Conventions
 
 - **Tests run offline:**
-  - The `fake_market` fixture in `tests/conftest.py` replaces `yfinance.Ticker`, `Industry` and `Sector` with a synthetic market. You can configure its prices, info, statements and failures, and it counts calls. With it, the real fetcher, cache, analyzers and scorer all run without the network.
-  - The autouse `_isolated` fixture runs every test in its own `tmp_path` working directory with default settings, and blocks the network. yfinance's `Ticker`, `Industry` and `Sector` raise until `fake_market` replaces them (yfinance goes through curl_cffi, which a socket block alone misses). Commands read `portfolio/`, `watchlist.toml` and `config.json` and write `data/` in the working directory; before this, a test run from the repo once wrote into the real score history.
+  - The `fake_market` fixture in `tests/conftest.py` replaces `yfinance.Ticker`, `Industry`, `Sector` and `screen` with a synthetic market. You can configure its prices, info, statements, exchange listings, failures and rate limits, and it counts calls. With it, the real fetcher, cache, analyzers and scorer all run without the network.
+  - The autouse `_isolated` fixture runs every test in its own `tmp_path` working directory with default settings, and blocks the network. yfinance's `Ticker`, `Industry`, `Sector` and `screen` raise until `fake_market` replaces them (yfinance goes through curl_cffi, which a socket block alone misses). Commands read `portfolio/`, `watchlist.toml` and `config.json` and write `data/` in the working directory; before this, a test run from the repo once wrote into the real score history.
   - Use `tmp_path` as the cache dir.
   - `sample_data_dir` builds full reports for a few tickers once per session.
   - Plain builders a test imports (`make_prices`, `make_statements`, `make_context`, `make_scoring`, `mock_report_data`, ...) live in `tests/helpers.py`. Fixtures stay in `conftest.py`. No test imports `conftest` or another test module, and no test edits `sys.path` (`pythonpath = ["."]` in pyproject.toml).
@@ -57,6 +57,7 @@ Chain them with `&&` locally, so a failure stops the rest. `ruff check --fix` an
   - `review.MarketData` memoizes FX rates and the 2-year closes for a run.
 - **`screening.Screener`** ranks a universe with `discovery.FactorRanker`, then runs `analyze_ticker` on the top N.
 - **`tracking`** holds the watchlist, the score history (`data/_history/scores.csv`), `track_changes` and the decision journal (`journal.check_thesis` holds the broken/recheck rules). `utils.notify.toast` sends the Windows notification for `changes --notify`.
+- **`snapshots.take_snapshot`** saves a monthly capture per ticker (Yahoo's raw info, statements, earnings, estimates) under `data/_snapshots/YYYY-MM/`, with a manifest of the month's universe. `read_snapshot` returns the same frames the analyzers get from the cache. It is a record, not a cache: nothing may delete or rewrite an earlier month.
 - **`backtest.run_backtest`** scores price-only signals at past month-ends; `stats` computes IC, spreads and bands with Newey-West errors.
 - **Concurrency:** `utils.concurrency.run_concurrently(fn, items, workers)` yields `(item, result, error)` and never raises.
 - **Rendering:** each command's output is built as `vetting.render` sections (text and Markdown from the same `Section` list).
@@ -71,7 +72,8 @@ quant-analysis/
 |   |   +-- find.py                  # screen, discover
 |   |   +-- chat.py                  # chat
 |   |   +-- portfolio.py             # import-portfolio, review, rebalance
-|   |   +-- track.py                 # watchlist, changes
+|   |   +-- track.py                 # watchlist, changes, journal
+|   |   +-- snapshot.py              # snapshot
 |   |   +-- backtest.py              # backtest
 |   |   +-- common.py                # shared options and helpers
 |   +-- data_fetcher.py              # Yahoo Finance fetching, cache with expiry
@@ -104,7 +106,7 @@ quant-analysis/
 |   |   +-- rebalance.py             # propose_trades(), accounts, AF tax
 |   |   +-- render.py                # review and rebalance output
 |   +-- screening/
-|   |   +-- universe.py              # index lists, ticker files, discover picks
+|   |   +-- universe.py              # index lists, whole exchanges, ticker files, discover picks
 |   |   +-- screener.py              # two-stage screen
 |   +-- discovery/
 |   |   +-- models.py                # holdings, portfolios, signals
@@ -118,6 +120,8 @@ quant-analysis/
 |   |   +-- history.py               # score history
 |   |   +-- changes.py               # what moved since the last run
 |   |   +-- journal.py               # decisions, thesis checks, look-back
+|   +-- snapshots/
+|   |   +-- archive.py               # monthly point-in-time captures, manifest, resumable run
 |   +-- backtest/
 |   |   +-- engine.py                # point-in-time signals, forward returns
 |   |   +-- stats.py                 # IC, quintile spread, hit rate, bands
@@ -131,12 +135,14 @@ quant-analysis/
 |   |   +-- sections.py              # report sections
 |   +-- utils/                       # concurrency, fx, financial maths, notify, serialization, TOON
 +-- scripts/
-|   +-- daily.ps1                    # the daily `changes` run for Task Scheduler
+|   +-- daily.ps1                    # the daily `changes` and `snapshot` run for Task Scheduler
 +-- examples/
 |   +-- python_api.py                # the Python API, end to end (see examples/README.md)
 +-- tests/                           # one test_*.py per area; conftest.py has the fake market, helpers.py the builders
 +-- docs/
-    +-- ROADMAP.md                   # phases, status, design notes
+    +-- ROADMAP.md                   # the plan ahead: status, next steps, open phases
+    +-- DESIGN.md                    # what is built, the decisions behind it, known limits
+    +-- REVIEW-2026-11.md            # findings of the November 2026 code review (closed)
     +-- DEVELOPMENT.md               # this file
 ```
 

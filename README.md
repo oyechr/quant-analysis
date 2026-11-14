@@ -48,6 +48,7 @@ quant review                         # your holdings: Exit / Review / Trim / Hol
 | Follow names, and see what moved | `quant watchlist add T`, `quant changes` |
 | Record why you bought, and check it later | `quant journal add T --thesis "..."`, `quant journal ls` |
 | How much to trust the signals | `quant backtest sp100` |
+| Build the record that later tests need | `quant snapshot` (monthly; the daily task runs it) |
 
 **Finding and vetting new ideas:**
 
@@ -107,7 +108,7 @@ quant screen sp100 --add-to-watchlist 5        # put the 5 best on the watchlist
 quant screen --list                            # the built-in universes
 ```
 
-- **Universes:** `sp500`, `sp100`, `nasdaq100`, `obx` (from Nasdaq's and Wikipedia's lists, cached for 30 days); `discover` (the last `quant discover` picks); `watchlist`; a ticker file (one or more per line, `#` comments, or a CSV with a `ticker` column); or literal tickers. Mix them freely.
+- **Universes:** `sp500`, `sp100`, `nasdaq100`, `obx` (from Nasdaq's and Wikipedia's lists, cached for 30 days); `oslo`, `stockholm`, `copenhagen`, `helsinki`, or `nordic` for all four (every company Yahoo lists on the exchange, small caps included, from Yahoo's screener; bonds and duplicate lines, which have no market cap, are left out); `discover` (the last `quant discover` picks); `watchlist`; a ticker file (one or more per line, `#` comments, or a CSV with a `ticker` column); or literal tickers. Mix them freely.
 - **Stage 1, rank:** company info and a year of prices per ticker. Each is ranked against the others on value (earnings yield, book/price), quality (ROE, leverage), momentum (12-1 month return) and low volatility, as percentiles (100 = best).
 - **Stage 2, score:** the full technical, fundamental, risk and valuation analysis for the top N.
 - **The table:** one row per scored ticker, in factor-rank order. Score, Signal and Conf are the composite, its band and its confidence (as in `report`). FRank is the stage 1 rank in the universe (1 = best), from the factor percentiles weighted value 25%, quality 25%, momentum 30% and low volatility 20%. Val, Qua, Mom and LVo are those percentiles. A `!` line under a ticker is a data warning, such as stale prices. A high FRank with a low Score means cheap or strong on the simple factors but weak in the full analysis; that's worth a `vet` before trusting either.
@@ -342,7 +343,7 @@ quant -q changes --save --notify        # what the daily task runs
 
 #### Daily check
 
-The history is only as good as the days it covers, so let Windows run `changes` every weekday morning. By then the previous day's closes are final in both Oslo and New York. `scripts/daily.ps1` runs `quant -q changes --save --notify` and appends the output to `data/_changes/changes.log` (trimmed to its last 5,000 lines once it passes 1 MB). Register it once, from the repo folder, in PowerShell:
+The history is only as good as the days it covers, so let Windows run `changes` every weekday morning. By then the previous day's closes are final in both Oslo and New York. `scripts/daily.ps1` runs `quant -q changes --save --notify` and then `quant -q snapshot` (which only fetches on the first run of a month; see `quant snapshot`), and appends the output to `data/_changes/changes.log` (trimmed to its last 5,000 lines once it passes 1 MB). Register it once, from the repo folder, in PowerShell:
 
 ```powershell
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -WorkingDirectory $PWD `
@@ -353,6 +354,7 @@ Register-ScheduledTask -TaskName "quant changes" -Action $action -Trigger $trigg
 ```
 
 - **Missed runs:** `-StartWhenAvailable` runs a missed morning at the next login.
+- **The one-hour limit** matters only on the first run of a month, when the snapshot fetches a whole exchange. If Windows stops it, the next morning's run continues where it left off.
 - **Logged on only:** the task runs only while you're logged on, because notifications need your session. A PowerShell window may flash briefly as it starts.
 - **Try it now:** `Start-ScheduledTask "quant changes"`, then look at the end of `data\_changes\changes.log`.
 - **Remove it:** `Unregister-ScheduledTask "quant changes"`.
@@ -430,6 +432,25 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 - The universe is today's constituents (survivorship bias).
 - Trades are at the close, with no costs.
 
+#### `quant snapshot`
+
+Saves what Yahoo shows today, so that it can be tested later. Yahoo serves only the latest restated statements and today's ratios and analyst estimates; what it showed last year can't be fetched. No free source has that history for Oslo or the other Nordic exchanges, so this builds it, one month at a time.
+
+```bash
+quant snapshot                 # the universes in config.json (default: oslo)
+quant snapshot nordic          # Oslo, Stockholm, Copenhagen and Helsinki
+quant snapshot --status        # the months archived so far
+```
+
+- **What is saved**, per ticker and month: Yahoo's whole info (price, market cap, shares, ratios, analyst targets), the annual and quarterly statements in their reporting currency, the earnings history and dates, and the analyst estimates and revisions. Prices and dividends are left out, since Yahoo keeps their history.
+- **Where:** `data/_snapshots/YYYY-MM/TICKER.json.gz`, plus a `_manifest.json` listing every company in the universe that month. The manifest also records which companies were listed then, which today's lists can't tell you. A company's capture is about 10 KB, so Oslo is 2-3 MB a month.
+- **Once a month, safe to run daily:** a ticker that is complete for the month is skipped. Only the first run of a month fetches the whole universe; after that a run returns at once, or picks up what an interrupted run left. Yahoo throttles a long run (after about 200 tickers when this was first run), so a month can take two runs.
+- **Companies only:** a company is a share with a market cap. Yahoo also lists bonds and second order-book lines as equities, without one; those, and funds, are not saved. The manifest notes them as `other_lines`, so each is asked for once a month, with one request.
+- **Statuses:** *complete* (info and statements), *without statements* (info saved; retried on up to 3 runs), *failed* (nothing from Yahoo; retried likewise), *not reached*.
+- **Throttling:** when Yahoo starts refusing requests, or answers ten companies in a row with empty statements, the run stops and exits with code 1. Those tries don't count; the next run continues.
+- **Back it up.** The archive is the one thing in `data/` that can't be fetched again. Set `snapshot_dir` in `config.json` to a folder that is synced or backed up (it holds public market data only, unless you snapshot your watchlist).
+- **Using it:** nothing reads the archive yet. It needs 12-24 months before a test on it means anything; see the roadmap.
+
 ## How the numbers work
 
 ### Composite score
@@ -501,6 +522,7 @@ Many companies report in one currency and trade in another; most Oslo energy nam
 | `portfolio/journal.toml` | Your decisions and theses (`quant journal`) | No |
 | `portfolio/review.*`, `rebalance.*` | Saved with `--save` | No |
 | `data/` | The cache, reports, score history, screens and backtests | No |
+| `data/_snapshots/` (or `snapshot_dir`) | The monthly snapshot archive (`quant snapshot`). Can't be refetched: back it up | No |
 
 **`config.json`** (all keys optional). It's read from the current folder, or else from the checkout's root, so running `quant` from a subfolder keeps your settings. `QUANT_CONFIG=path/to/file.json` points elsewhere. (`data/` and `portfolio/` are still relative to the current folder: run from the repo root.)
 
@@ -510,6 +532,8 @@ Many companies report in one currency and trade in another; most Oslo energy nam
     "benchmark_ticker": "^GSPC",
     "benchmark_by_suffix": {".OL": "OBX.OL"},
     "cache_ttl_hours": {"fundamentals": 336, "prices": 6},
+    "snapshot_universes": ["oslo"],
+    "snapshot_dir": "C:/Users/you/OneDrive/quant-snapshots",
     "edgar_user_agent": "PersonalResearch you@email.com",
     "openfigi_api_key": "...",
     "llm_model": "gemini-3.8-flash",
@@ -521,7 +545,8 @@ Many companies report in one currency and trade in another; most Oslo energy nam
   - `risk_free_rate` is a decimal (0.04 = 4%). It's used for Sharpe, Sortino, alpha and the DCF.
   - `benchmark_ticker` is the index for US and unmapped listings.
   - `benchmark_by_suffix` overrides the built-in exchange-to-index map.
-- **Cache:** `cache_ttl_hours` sets the maximum age per resource (`prices`, `info`, `earnings`, `analyst_ratings`, `dividends`, `fundamentals`, `holders`, `universe`, `industry`). `0` means never expire.
+- **Cache:** `cache_ttl_hours` sets the maximum age per resource (`prices`, `info`, `earnings`, `estimates`, `analyst_ratings`, `dividends`, `fundamentals`, `holders`, `universe`, `industry`). `0` means never expire.
+- **Snapshots:** `snapshot_universes` is what `quant snapshot` captures when no universe is given (default `["oslo"]`), and `snapshot_dir` is where the archive lives (default `data/_snapshots`).
 - **Chat:**
   - `llm_model` picks the model, and the name picks the provider: `gemini-*` and `gemma-*` use Google, `claude-*` uses Anthropic, and any other name (`gpt-4.1`, `o4-mini`, ...) uses OpenAI. The key comes from `llm_google_api_key`, `llm_anthropic_api_key` or `llm_openai_api_key`.
   - The default is `gemini-3.8-flash`, free with a [Google AI Studio key](https://aistudio.google.com/apikey). The free tier is counted per Google Cloud project and is small, about 20 requests a day on Flash. The opening brief takes one request and each question one more. Flash-Lite models allow more (`--model`). Google may use free-tier prompts to improve its products; chat sends one ticker's report and score history, not your holdings.
@@ -574,7 +599,7 @@ currency = "NOK"
 flags = []           # every red flag title at the decision
 ```
 
-**`data/` layout:** `data/TICKER/cache/` (API responses) and `data/TICKER/reports/` (from `report` and `vet --save`). Shared folders: `_history/scores.csv`, `_changes/` (daily digests and the task log), `_screens/`, `_backtests/`, `_discovery/` (13F filings and results), `_universes/`, and `_peer_groups/`. Delete any of them to start fresh.
+**`data/` layout:** `data/TICKER/cache/` (API responses) and `data/TICKER/reports/` (from `report` and `vet --save`). Shared folders: `_history/scores.csv`, `_changes/` (daily digests and the task log), `_screens/`, `_backtests/`, `_discovery/` (13F filings and results), `_universes/`, and `_peer_groups/`. Delete any of them to start fresh. The exception is `_snapshots/`: it is a record, not a cache, and deleting it loses the months it covers.
 
 Report files come as JSON, Markdown and [TOON](https://github.com/toon-format/spec). TOON is a compact format for LLM input, and leaves out the news section.
 
@@ -585,4 +610,4 @@ pip install -e ".[all,dev]" -c constraints.txt
 ruff check src tests && ruff format --check src tests && mypy src --ignore-missing-imports && pytest -q
 ```
 
-These are the same checks CI runs, on Ubuntu and Windows, with the versions pinned in `constraints.txt`. The tests run offline against a fake Yahoo market. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the code layout and the Python API, and [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and the design notes behind each phase.
+These are the same checks CI runs, on Ubuntu and Windows, with the versions pinned in `constraints.txt`. The tests run offline against a fake Yahoo market. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the code layout and the Python API, [docs/DESIGN.md](docs/DESIGN.md) for what is built and why, and [docs/ROADMAP.md](docs/ROADMAP.md) for the plan ahead.
