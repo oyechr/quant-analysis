@@ -58,6 +58,7 @@ Chain them with `&&` locally, so a failure stops the rest. `ruff check --fix` an
 - **`screening.Screener`** ranks a universe with `discovery.FactorRanker`, then runs `analyze_ticker` on the top N.
 - **`tracking`** holds the watchlist, the score history (`data/_history/scores.csv`), `track_changes` and the decision journal (`journal.check_thesis` holds the broken/recheck rules). `utils.notify.toast` sends the Windows notification for `changes --notify`.
 - **`snapshots.take_snapshot`** saves a monthly capture per ticker (Yahoo's raw info, statements, earnings, estimates) under `data/_snapshots/YYYY-MM/`, with a manifest of the month's universe. `read_snapshot` returns the same frames the analyzers get from the cache. It is a record, not a cache: nothing may delete or rewrite an earlier month.
+- **`edgar`** is everything from the SEC: `SecClient` (one paced, retrying session, also used by the 13F source), `FactsStore` (ticker to CIK, and each company's XBRL facts, slimmed and cached under `data/_edgar/`), and `statements_as_of(facts, date, splits)`, which rebuilds the annual statements known on a date in the data fetcher's layout, so the real analyzers run on them. The row-to-concept map is data (`INCOME_ROWS`, `BALANCE_ROWS`, `CASH_FLOW_ROWS` in `edgar/statements.py`); add a concept there, with a test.
 - **`backtest.run_backtest`** scores price-only signals at past month-ends; `stats` computes IC, spreads and bands with Newey-West errors.
 - **Concurrency:** `utils.concurrency.run_concurrently(fn, items, workers)` yields `(item, result, error)` and never raises.
 - **Rendering:** each command's output is built as `vetting.render` sections (text and Markdown from the same `Section` list).
@@ -74,6 +75,7 @@ quant-analysis/
 |   |   +-- portfolio.py             # import-portfolio, review, rebalance
 |   |   +-- track.py                 # watchlist, changes, journal
 |   |   +-- snapshot.py              # snapshot
+|   |   +-- edgar.py                 # statements
 |   |   +-- backtest.py              # backtest
 |   |   +-- common.py                # shared options and helpers
 |   +-- data_fetcher.py              # Yahoo Finance fetching, cache with expiry
@@ -120,6 +122,11 @@ quant-analysis/
 |   |   +-- history.py               # score history
 |   |   +-- changes.py               # what moved since the last run
 |   |   +-- journal.py               # decisions, thesis checks, look-back
+|   +-- edgar/
+|   |   +-- client.py                # paced, retrying session for sec.gov
+|   |   +-- facts.py                 # ticker -> CIK, company facts cache
+|   |   +-- statements.py            # annual statements and share count as of a date
+|   |   +-- render.py                # `quant statements` output
 |   +-- snapshots/
 |   |   +-- archive.py               # monthly point-in-time captures, manifest, resumable run
 |   +-- backtest/

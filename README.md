@@ -49,6 +49,7 @@ quant review                         # your holdings: Exit / Review / Trim / Hol
 | Record why you bought, and check it later | `quant journal add T --thesis "..."`, `quant journal ls` |
 | How much to trust the signals | `quant backtest sp100` |
 | Build the record that later tests need | `quant snapshot` (monthly; the daily task runs it) |
+| What a US company's statements said on a past date | `quant statements TICKER --as-of DATE` |
 
 **Finding and vetting new ideas:**
 
@@ -432,6 +433,25 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 - The universe is today's constituents (survivorship bias).
 - Trades are at the close, with no costs.
 
+#### `quant statements`
+
+A US company's annual statements as its SEC filings showed them on a date. Yahoo serves only the latest restated figures; SEC EDGAR keeps every figure with the date it was filed.
+
+```bash
+quant statements AAPL                         # as known today
+quant statements AAPL --as-of 2019-12-31      # as an investor could read them then
+quant statements KO --as-of 2015-03-01 --json
+```
+
+- **The rule:** a figure for a fiscal year is the value from the latest annual report (10-K, or its amendment) filed on or before `--as-of`. A restatement filed later doesn't show; one filed earlier replaces the original.
+- **The output:** the newest five fiscal years known then, with the date each year's figures were last filed, and the latest share count. Amounts are in USD millions. The layout is Yahoo's, so the same analysis runs on it.
+- **Splits:** share counts and per-share figures filed before a stock split are put on the share basis of the date, using Yahoo's split history (`--no-splits` leaves them as filed).
+- **Check it** against the company's 10-K from that time; the numbers should match the report's own tables. A few rows are built from parts when a company doesn't report the total (gross profit, EBIT, total liabilities, total debt, free cash flow).
+- **Limits:** US filers only, from about 2009 (when XBRL filing began). A company that has since been delisted is no longer in the SEC's ticker list. For a company with several share classes (GOOGL, BRK-B, META) the share count can be for one class only.
+- **Setup:** free, no key. Set `edgar_user_agent` in `config.json` to your name and email, as the SEC asks. Files are cached in `data/_edgar/` for a week.
+
+This is the groundwork for testing the fundamental and valuation scores on past dates (see the roadmap, Phase 8).
+
 #### `quant snapshot`
 
 Saves what Yahoo shows today, so that it can be tested later. Yahoo serves only the latest restated statements and today's ratios and analyst estimates; what it showed last year can't be fetched. No free source has that history for Oslo or the other Nordic exchanges, so this builds it, one month at a time.
@@ -506,7 +526,7 @@ Many companies report in one currency and trade in another; most Oslo energy nam
 
 ### Data and caching
 
-- **Source:** everything comes from Yahoo Finance through yfinance: prices, statements, earnings, dividends, holders, analyst ratings and news.
+- **Source:** everything in the analysis comes from Yahoo Finance through yfinance: prices, statements, earnings, dividends, holders, analyst ratings and news. SEC EDGAR supplies the 13F filings for `discover` and the dated figures for `statements`.
 - **Cache expiry:** prices 12 hours, company info 24 hours, statements 7 days, and so on. Override this in `config.json`.
 - **When Yahoo fails:** the expired cache is used, and the output says so.
 - **Stale data**, such as a last price bar more than 5 days old, is flagged in reports and red flags.
@@ -545,7 +565,7 @@ Many companies report in one currency and trade in another; most Oslo energy nam
   - `risk_free_rate` is a decimal (0.04 = 4%). It's used for Sharpe, Sortino, alpha and the DCF.
   - `benchmark_ticker` is the index for US and unmapped listings.
   - `benchmark_by_suffix` overrides the built-in exchange-to-index map.
-- **Cache:** `cache_ttl_hours` sets the maximum age per resource (`prices`, `info`, `earnings`, `estimates`, `analyst_ratings`, `dividends`, `fundamentals`, `holders`, `universe`, `industry`). `0` means never expire.
+- **Cache:** `cache_ttl_hours` sets the maximum age per resource (`prices`, `info`, `earnings`, `estimates`, `analyst_ratings`, `dividends`, `fundamentals`, `holders`, `universe`, `industry`, `edgar_facts`). `0` means never expire.
 - **Snapshots:** `snapshot_universes` is what `quant snapshot` captures when no universe is given (default `["oslo"]`), and `snapshot_dir` is where the archive lives (default `data/_snapshots`).
 - **Chat:**
   - `llm_model` picks the model, and the name picks the provider: `gemini-*` and `gemma-*` use Google, `claude-*` uses Anthropic, and any other name (`gpt-4.1`, `o4-mini`, ...) uses OpenAI. The key comes from `llm_google_api_key`, `llm_anthropic_api_key` or `llm_openai_api_key`.
@@ -599,7 +619,7 @@ currency = "NOK"
 flags = []           # every red flag title at the decision
 ```
 
-**`data/` layout:** `data/TICKER/cache/` (API responses) and `data/TICKER/reports/` (from `report` and `vet --save`). Shared folders: `_history/scores.csv`, `_changes/` (daily digests and the task log), `_screens/`, `_backtests/`, `_discovery/` (13F filings and results), `_universes/`, and `_peer_groups/`. Delete any of them to start fresh. The exception is `_snapshots/`: it is a record, not a cache, and deleting it loses the months it covers.
+**`data/` layout:** `data/TICKER/cache/` (API responses) and `data/TICKER/reports/` (from `report` and `vet --save`). Shared folders: `_history/scores.csv`, `_changes/` (daily digests and the task log), `_screens/`, `_backtests/`, `_discovery/` (13F filings and results), `_edgar/` (SEC company facts), `_universes/`, and `_peer_groups/`. Delete any of them to start fresh. The exception is `_snapshots/`: it is a record, not a cache, and deleting it loses the months it covers.
 
 Report files come as JSON, Markdown and [TOON](https://github.com/toon-format/spec). TOON is a compact format for LLM input, and leaves out the news section.
 

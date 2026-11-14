@@ -274,7 +274,7 @@ class TestFetch:
 
     def test_sec_requests_are_retried_on_throttling(self):
         source = Edgar13FSource(filers=[], cache_dir="data", user_agent="Test test@test")
-        retry = source._session.get_adapter("https://data.sec.gov/x").max_retries
+        retry = source._client.session.get_adapter("https://data.sec.gov/x").max_retries
         assert retry.total == 3
         assert 429 in retry.status_forcelist and 503 in retry.status_forcelist
 

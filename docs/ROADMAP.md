@@ -6,9 +6,9 @@ This file is the handoff between sessions and looks ahead: read "Next" first, an
 
 ## Next (updated 2026-11-14)
 
-1. **Finish S2 (snapshot archive, live-checked 2026-11-14, uncommitted):** run `quant snapshot` once more for the 172 tickers the throttled run left, sign in to OneDrive so the archive folder is really backed up, and commit. Details under S2 below.
-2. **Phase 8a:** point-in-time statements from SEC EDGAR.
-3. Then 8b, 8c, and the phases after them in the order of the status table. Phase 10 (hysteresis and trading costs) doesn't depend on Phase 8 and can be taken earlier as a short session.
+1. **Phase 8b:** the index as it was, the measures, and the fundamentals backtest. (8a is live-checked; commit it first.)
+2. Then 8c, and the phases after it in the order of the status table. Phase 10 (hysteresis and trading costs) doesn't depend on Phase 8 and can be taken earlier as a short session.
+3. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -17,8 +17,8 @@ Small open items are listed under "Open follow-ups" at the end.
 | Phase | Theme | Status |
 |-------|-------|--------|
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
-| S2 | Snapshot archive: a monthly point-in-time record for Oslo and the Nordics | Built and live-checked 2026-11-14; November's run to finish |
-| 8 | Evidence: point-in-time fundamentals backtest on US data | Planned in detail (revised 2026-11-14); next: 8a |
+| S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); the first month is captured |
+| 8 | Evidence: point-in-time fundamentals backtest on US data | 8a done and live-checked 2026-11-14; next: 8b |
 | 9 | Act on the evidence: weights, relative ranks as the signal | Outline; waits for 8c |
 | 10 | Turnover: signal hysteresis, trading costs in `rebalance` | Outline; independent of 8 |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
@@ -52,37 +52,12 @@ They work as **cross-sectional ranks**, a stock against its market and sector, a
 
 **The build list that follows from this**, in order:
 
-1. **Snapshot archive (S2, built).** Our own point-in-time data for Oslo and the Nordics, which nobody offers free. Every month not captured is lost.
+1. **Snapshot archive (S2, running since November 2026).** Our own point-in-time data for Oslo, which nobody offers free. Every month not captured is lost. Stockholm, Copenhagen and Helsinki can be added with `"snapshot_universes": ["nordic"]`, at several times the requests.
 2. **Evidence before weights (Phase 8).** Test what we score on the one market with free point-in-time data, with a rule fixed in advance.
 3. **Relative ranks as the driver (Phase 9).** Value, quality and momentum ranked within market and sector, in place of absolute thresholds.
 4. **Hysteresis and costs (Phase 10).** Fewer, cheaper trades.
 5. **Portfolio return against an index fund (Phase 11).** Whether the stock picking adds anything at all.
 6. **New signals (Phases 8, 9 and 12).** Net issuance and asset growth, tested in Phase 8 and scored in Phase 9; then insider cluster buys.
-
-## S2: Snapshot archive (built and live-checked 2026-11-14)
-
-`quant snapshot [UNIVERSE...]` saves, once a month per ticker, what Yahoo shows that day: its whole `info` dict, the annual and quarterly statements, the earnings history and dates, and the analyst estimates. A manifest per month lists the universe's companies. The design is in [DESIGN.md](DESIGN.md), "Snapshot archive".
-
-- New universes for `screen`, `backtest` and `snapshot`: `oslo`, `stockholm`, `copenhagen`, `helsinki` and `nordic`, from Yahoo's screener.
-- The default universe is `oslo` (`snapshot_universes` in config.json). `scripts/daily.ps1` runs `quant -q snapshot` after `changes`; it fetches only on the first run of a month, or what a throttled run left.
-- The archive is in the user's OneDrive folder, `OneDrive/quant-snapshots` (`snapshot_dir` in config.json).
-
-**What the first live runs showed (2026-11-14), and what changed:**
-
-- Yahoo's screener works as built, and returned 543 Oslo rows. Only about a third are companies: the rest are bonds (`TINE33-PRO.OL`) and second order-book lines of the same company (`AKRBPO.OL`), all typed as equities. They have a price but no market cap, sector or statements.
-- So a **company is a share with a market cap** (`snapshots.is_company`). Of the 374 lines captured, all 191 with statements had one, and 180 of the 183 without statements had none. The archive holds companies only: for any other line one info request tells, nothing is stored, and the manifest notes it under `other_lines` so it isn't asked for again that month. The listing itself now leaves such rows out, from the next time it is fetched (December).
-- Yahoo throttled each run after about 200 tickers. With two thirds of the lines down from about twelve requests to one, a month should now take one or two runs. A throttled run stops, and the next one continues.
-- A company's capture is about 10 KB, so Oslo is about 2-3 MB a month.
-- November as it stands: 191 companies with statements and 3 without (OMC.OL, PLCAN.OL, VLCC.OL, still being retried). The 180 bond and duplicate-line captures from the first runs were deleted and noted as other lines. 169 lines were not reached; most of them will turn out to be other lines too.
-
-**Left to do:**
-
-- `quant snapshot` once more (or let Monday's task do it) for the 172 tickers left; then `quant snapshot --status`.
-- **Sign in to OneDrive.** The folder exists, but on 2026-11-14 OneDrive was not signed in or running on this computer, so nothing is synced yet. Until it is, the archive is no safer than `data/`, which was lost once already with the old laptop. Any other synced or backed-up folder works too: move the folder and change `snapshot_dir`.
-- To confirm in December: the listing cache (`data/_universes/oslo.json`) should say how many rows had a market cap, and hold about 200 tickers.
-- Decide whether to add `stockholm`, `copenhagen` and `helsinki` (`"snapshot_universes": ["nordic"]`): several times the requests, so several days of runs each month.
-
-**Not built on purpose:** anything that reads the archive beyond `read_snapshot` (Phase 13), and delisting detection (a ticker that leaves Yahoo's listing simply stops appearing in the manifests).
 
 ## Phase 8: Evidence (point-in-time fundamentals)
 
@@ -166,7 +141,7 @@ Each measure, dimension and price signal ends in one of three states:
 
 ### Build order (a live check after each)
 
-- **8a: company facts and point-in-time statements.** The shared SEC helper, `company_tickers.json` mapping, the facts cache, the tag map, and `statements_as_of(facts, date)` returning Yahoo-layout annual frames. Offline tests on fake company-facts files: a fact filed after D is invisible; a restatement filed after D doesn't change D's statements, one filed before D does; tag fallbacks; fiscal years that don't end in December; a 10-K/A; the share-count fallbacks. Live check: the user runs a small command that prints AAPL's and KO's statements as of two dates, to compare against the filings by eye.
+- **8a: company facts and point-in-time statements. Done and live-checked 2026-11-14** (`src/edgar/`, `quant statements`; design in [DESIGN.md](DESIGN.md), "SEC filings"). AAPL as of December 2019 and June 2021 and KO as of March 2015 matched the 10-Ks on every figure compared, including the share figures across Apple's 2020 split.
 - **8b: universe, signals and the backtest.** Point-in-time membership from the change table, the `auto_adjust` price option, market cap with splits and its check against Yahoo, the measures and candidates, scorer sub-scores and dimension scores per ticker-month, the factor composite, the red flags, sector-neutral ICs, `--fundamentals` in the CLI. Offline tests with `fake_market` and fake facts, including a no-look-ahead test (changing later filings, prices or index changes leaves earlier signals unchanged) and a split between the share count and D.
 - **8c: live run and decision.** The user runs `quant backtest sp100 --fundamentals` (pipeline check), then `quant backtest sp500 --fundamentals`, then the price-only backtest on the same universe and window (about 75 minutes at today's 54 ms per ticker-month, unless the speed-up under "Open follow-ups" is done first). The rule is applied as written, and each measure's outcome is recorded in a table here.
 

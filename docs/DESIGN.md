@@ -95,6 +95,18 @@ Each note is the current state, not the story of how it got there. The phase-by-
 - The model name picks the provider: `gemini-*` and `gemma-*` go to Google's OpenAI-compatible endpoint (the free default), `claude-*` to Anthropic, anything else to OpenAI. A failed or empty reply prints a readable error and is kept out of the history.
 - The context is one ticker's report, red flags, saved peers and last 12 score rows. Holdings are never sent.
 
+## SEC filings: statements as of a date
+
+- **Why:** Yahoo's statements are the latest restated ones, with no publication dates. EDGAR's XBRL company facts carry, for every figure, the period it covers and the day it was filed. That is free point-in-time data for US filers from about 2009, and the basis of the Phase 8 backtest.
+- **The rule** (`edgar.statements_as_of`): for each fiscal year, the value from the latest annual report (10-K, 10-K/A, 10-KT) filed on or before the date; two filings on one day go by accession number. Fiscal years are found from the facts' own start and end dates (a duration of 350-380 days), never from EDGAR's `fy`/`fp`, which describe the filing. The newest five are kept; year-ends closer than 300 days are one year.
+- **Rows:** each Yahoo row has an ordered list of us-gaap concepts. For a fiscal year the concept filed last wins, so a year recast under a newer concept replaces the original; within one filing the list's order decides (`Revenues` before the contract-revenue concept, which can be a part of it). Gross profit, EBIT, EBITDA, depreciation, total liabilities, long-term and total debt, cash with short-term investments, shares outstanding, the diluted share average and free cash flow are built from parts when not reported. Payments are negative, as Yahoo shows them.
+- **Layout:** the data fetcher's dict of frames (the quarterly ones empty), so `FundamentalAnalyzer` and the scorers take it unchanged. A test runs the real analyzer on it.
+- **Splits:** a figure filed before a split is in pre-split shares, while the years restated after it are not. Given Yahoo's split history, share rows are multiplied and per-share rows divided by the splits between the figure's filing and the date. The cover-page share count (`shares_as_of`) is adjusted from its own date.
+- **Share count:** the cover-page count from any filing (quarterly ones included), then the balance sheet's, then the weighted averages. Company facts leave out per-class figures, so it can be one class only for multi-class companies; Phase 8b checks the market cap against Yahoo's.
+- **Cache** (`edgar.FactsStore`): a company's facts file is several megabytes, mostly quarterly filings and label text. The cache keeps the facts from annual reports plus every share count, gzipped under `data/_edgar/facts/`, for a week (`edgar_facts` TTL). A cache version forces a refetch when more is kept.
+- **Live check (2026-11-14):** AAPL as of December 2019 and June 2021, and KO as of March 2015, matched the 10-Ks on revenue, net income, total assets, liabilities, debt, cash flow and shares, with Apple's pre-split years correctly put on the post-split basis. It also showed three gaps, now filled from parts: shares outstanding as shares issued less treasury shares (Coca-Cola), depreciation as depreciation plus amortization of intangibles (Alphabet), and the diluted share average as net income over diluted EPS when it is reported per class (Alphabet before 2022). The cache is about 60 KB per company.
+- **Not built:** quarterly and trailing-twelve-month figures, non-USD filers, companies no longer in the SEC's ticker list.
+
 ## Snapshot archive
 
 - **Why:** Yahoo serves only the latest restated statements and today's ratios and estimates. No free source has point-in-time fundamentals for Oslo or the Nordics, so the archive records them from now on, for the backtest in Phase 13.
@@ -105,7 +117,8 @@ Each note is the current state, not the story of how it got there. The phase-by-
 - **Throttling stops the run** and doesn't use up tries: a rate-limit error that outlasts the backoff, or `THROTTLE_STREAK` (10) companies in a row without statements on their first try. The work is shuffled, so the listings that truly have no statements don't line up.
 - **Listing:** the run asks for a universe listing fetched this month (`resolve_universe(max_age_hours=...)`), so new listings aren't a month late.
 - **Location:** `data/_snapshots`, or `snapshot_dir` in config.json (set, to a OneDrive folder). Unlike the rest of `data/`, it can't be regenerated.
-- **Size and pace (first live run, 2026-11-14):** about 10 KB per company, 2-3 MB a month for Oslo. Yahoo throttled after about 200 tickers per run.
+- **First month (November 2026, Oslo):** Yahoo listed 543 lines; 283 are companies (280 captured with statements, 3 without) and 260 are other lines. 2.9 MB, about 10 KB per company. Yahoo throttled the first runs after about 200 tickers each, when every bond still cost a dozen requests; the run after the fix finished without a stop.
+- **Not built on purpose:** anything that reads the archive beyond `read_snapshot` (Phase 13), and delisting detection (a company that leaves Yahoo's listing simply stops appearing in the manifests).
 
 ## Tooling
 

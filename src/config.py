@@ -23,6 +23,7 @@ DEFAULT_CACHE_TTL_HOURS: dict[str, float] = {
     "holders": 720,
     "universe": 720,  # index constituent lists
     "industry": 720,  # Yahoo industry peer lists
+    "edgar_facts": 168,  # SEC company facts and ticker list (new filings are rare)
 }
 
 # A placeholder: SEC asks for a real name and contact (see Edgar13FSource)

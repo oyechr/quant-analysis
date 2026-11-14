@@ -28,7 +28,6 @@ out: they are not long stock.
 
 import json
 import logging
-import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -36,9 +35,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
+from ...edgar.client import SecClient
 from ...utils.files import atomic_write_text
 from ..models import Holding, TrackedPortfolio
 from .base import PortfolioSource
@@ -111,16 +109,6 @@ ACTION_THRESHOLD = 0.05
 CACHE_CHECK_HOURS = 24
 CACHE_VERSION = 2
 
-# Polite pacing (SEC allows 10 requests/second) and retries for 429/5xx
-MIN_REQUEST_INTERVAL = 0.12
-RETRY = Retry(
-    total=3,
-    backoff_factor=1.0,
-    status_forcelist=(429, 500, 502, 503, 504),
-    allowed_methods=frozenset({"GET"}),
-    respect_retry_after_header=True,
-)
-
 
 @dataclass(frozen=True)
 class Filing:
@@ -154,35 +142,20 @@ class Edgar13FSource(PortfolioSource):
             user_agent: Required by SEC EDGAR (company/email format).
                         Reads from config.json "edgar_user_agent" if not set.
         """
-        from ...config import DEFAULT_EDGAR_USER_AGENT, get_config
-
         self.filers = filers or NOTABLE_FILERS
         self.cache_dir = Path(cache_dir) / "_discovery" / "edgar_13f"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.user_agent = user_agent or get_config().edgar_user_agent
-        self._default_user_agent = self.user_agent == DEFAULT_EDGAR_USER_AGENT
-        self._session = requests.Session()
-        self._session.headers.update({"User-Agent": self.user_agent, "Accept": "application/json"})
-        adapter = HTTPAdapter(max_retries=RETRY)
-        self._session.mount("https://", adapter)
-        self._last_request_time = 0.0
+        self._client = SecClient(user_agent)
+        self.user_agent = self._client.user_agent
+        self._default_user_agent = self._client.is_default_user_agent
 
     @property
     def source_name(self) -> str:
         return "edgar_13f"
 
-    def _rate_limit(self) -> None:
-        elapsed = time.time() - self._last_request_time
-        if elapsed < MIN_REQUEST_INTERVAL:
-            time.sleep(MIN_REQUEST_INTERVAL - elapsed)
-        self._last_request_time = time.time()
-
     def _get(self, url: str, **kwargs: Any) -> requests.Response:
         """Rate-limited GET request to EDGAR (retried on 429 and 5xx)."""
-        self._rate_limit()
-        response = self._session.get(url, timeout=30, **kwargs)
-        response.raise_for_status()
-        return response
+        return self._client.get(url, **kwargs)
 
     def list_available(self) -> list[dict]:
         """List the configured notable filers."""
