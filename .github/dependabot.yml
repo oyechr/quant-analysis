@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Keeps the commit-pinned actions in .github/workflows current: a monthly PR
+  # bumps the SHA and its version comment, and CI runs on it before merging.
+  # Python packages are not covered; constraints.txt is updated by hand.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]

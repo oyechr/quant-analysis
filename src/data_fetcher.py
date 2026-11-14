@@ -101,28 +101,6 @@ class DataFetcher:
         self._fetched_at: dict[str, dict[str, str]] = {}
         self._fetched_at_lock = threading.Lock()
 
-    def validate_ticker(self, ticker: str) -> bool:
-        """
-        Validate ticker symbol exists and is accessible
-
-        Args:
-            ticker: Stock ticker symbol
-
-        Returns:
-            True if ticker is valid, False otherwise
-        """
-        try:
-            stock = yf.Ticker(ticker)
-            info = stock.info
-            # Valid tickers return a dict with at least some data
-            # Empty or error responses will have very few fields
-            return len(info) > 5 and (
-                info.get("symbol") is not None or info.get("longName") is not None
-            )
-        except Exception as e:
-            logger.debug(f"Ticker validation failed for {ticker}: {e}")
-            return False
-
     def _validate_params(
         self, period: str | None, interval: str, start: str | None, end: str | None
     ):
@@ -204,8 +182,7 @@ class DataFetcher:
 
         cache_file = self._get_cache_filename(ticker, start, end, period, interval)
 
-        # Check cache. Invalid symbols are caught below when history() comes back
-        # empty, so no separate (network-bound) validate_ticker() call is needed.
+        # Check cache. Invalid symbols are caught below when history() comes back empty.
         if use_cache and self._is_fresh(cache_file, "prices"):
             cached = self._load_price_cache(cache_file, interval)
             if cached is not None:
@@ -275,40 +252,6 @@ class DataFetcher:
             )
         logger.error(f"Unexpected error fetching {ticker}: {e}")
         return RuntimeError(f"Failed to fetch data for {ticker}: {e}")
-
-    def fetch_multiple_tickers(
-        self,
-        tickers: list[str],
-        start: str | None = None,
-        end: str | None = None,
-        period: str = "1y",
-        interval: str = "1d",
-        use_cache: bool = True,
-    ) -> dict[str, pd.DataFrame]:
-        """
-        Fetch data for multiple tickers
-
-        Args:
-            tickers: List of ticker symbols
-            start: Start date (YYYY-MM-DD format)
-            end: End date (YYYY-MM-DD format)
-            period: Period to fetch
-            interval: Data interval
-            use_cache: Whether to use cached data
-
-        Returns:
-            Dictionary mapping ticker symbols to DataFrames
-        """
-        results = {}
-
-        for ticker in tickers:
-            try:
-                results[ticker] = self.fetch_ticker(ticker, start, end, period, interval, use_cache)
-            except Exception as e:
-                logger.warning(f"Failed to fetch {ticker}: {e}")
-                continue
-
-        return results
 
     def get_ticker_info(self, ticker: str, use_cache: bool = True) -> dict[str, Any]:
         """
@@ -973,26 +916,3 @@ class DataFetcher:
         else:
             filename = f"prices_{period}_{interval}.csv"
         return cache_dir / filename
-
-    def clear_cache(self, ticker: str | None = None):
-        """
-        Clear cached data
-
-        Args:
-            ticker: If specified, only clear cache for this ticker. Otherwise clear all.
-        """
-        if ticker:
-            ticker = ticker.upper()
-            ticker_path = ticker_dir(self.cache_dir, ticker)
-            if ticker_path.exists():
-                import shutil
-
-                shutil.rmtree(ticker_path)
-                logger.info(f"Deleted cache directory: {ticker_path}")
-        else:
-            import shutil
-
-            for folder in self.cache_dir.iterdir():
-                if folder.is_dir():
-                    shutil.rmtree(folder)
-            logger.info("Cleared all cache directories")

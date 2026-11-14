@@ -1,61 +1,43 @@
-# Data directory - all generated/fetched content, can be regenerated
-data/
-!data/.gitkeep
-
-# Local configuration - may contain API keys
+# ==================== Personal: never commit ====================
+# Local configuration and secrets (API keys)
 config.json
-
-# Generated package metadata
-*.egg-info/
-
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments
-venv/
-env/
-ENV/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Jupyter
-.ipynb_checkpoints/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-
-config.json
-# Personal holdings (Nordnet exports, combined portfolio, ticker map): never commit
+.env
+# Holdings: Nordnet exports, combined portfolio, ticker map, journal, targets
 /portfolio/
 aksjelister_*.csv
 Beholdningstabell*.csv
-# Personal watchlist (quant watchlist): never commit
+# Watchlist (quant watchlist)
 /watchlist.toml
+
+# ==================== Generated ====================
+# Fetched data, reports and score history; recreated on the next run
+/data/
+*.log
+
+# ==================== Python ====================
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+venv/
+.venv/
+
+# Tool caches and coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# ==================== Editors and OS ====================
+.vscode/
+.idea/
+*.swp
+*~
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db

@@ -209,8 +209,43 @@ def long_market(fake_market):
     return fake_market
 
 
+def _stub_score_window(window: pd.DataFrame, *_: object) -> dict[str, object]:
+    """score_window's keys, cheaply; varies with the window's trend, so ranks and quintiles differ."""
+    close = window["Close"]
+    trend = float(close.iloc[-1] / close.iloc[0])
+    return {
+        "composite": 50.0 + 10.0 * (trend - 1.0),
+        "signal": "Hold",
+        "technical": 50.0,
+        "risk": 60.0,
+        "momentum": trend,
+        "low_vol": float(1.0 / close.pct_change().std()),
+        "beta": 1.0,
+    }
+
+
+@pytest.fixture
+def stub_scores(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip the real scorer (about 0.07 s a window); test_score_window_on_real_prices covers it."""
+    monkeypatch.setattr(engine, "score_window", _stub_score_window)
+
+
+def test_score_window_on_real_prices():
+    window = make_prices("T0", days=engine.LOOKBACK_BARS, seed=1)
+    benchmark = make_prices("^GSPC", days=engine.LOOKBACK_BARS, seed=2)
+
+    scores = engine.score_window(window, benchmark, "^GSPC", ScoringConfig())
+
+    assert set(scores) == set(_stub_score_window(window))
+    assert 0 <= scores["composite"] <= 100
+    assert scores["signal"] in {"Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"}
+    assert scores["technical"] is not None and scores["risk"] is not None
+    assert math.isfinite(scores["momentum"]) and scores["low_vol"] > 0
+    assert math.isfinite(scores["beta"])
+
+
 class TestRunBacktest:
-    def test_end_to_end(self, long_market, tmp_path):
+    def test_end_to_end(self, long_market, stub_scores, tmp_path):
         long_market.failing.add("BAD")
         tickers = [f"T{i}" for i in range(10)] + ["BAD"]
 
@@ -242,20 +277,7 @@ class TestRunBacktest:
         assert "Not tested: BAD" in text
 
 
-def test_cli_backtest(long_market, tmp_path, monkeypatch):
-    # The real scoring is covered above; keep this one fast
-    monkeypatch.setattr(
-        engine,
-        "score_window",
-        lambda window, *_: {
-            "composite": 55.0,
-            "signal": "Hold",
-            "technical": 50.0,
-            "risk": 60.0,
-            "momentum": float(window["Close"].iloc[-1]),
-            "low_vol": 1.0,
-        },
-    )
+def test_cli_backtest(long_market, stub_scores, tmp_path):
     tickers = [f"T{i}" for i in range(10)]
     out = CliRunner().invoke(
         cli, ["--output-dir", str(tmp_path), "backtest", *tickers, "--years", "1", "--json"]

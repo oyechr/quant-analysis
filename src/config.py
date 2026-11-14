@@ -87,9 +87,6 @@ class AnalysisConfig:
     min_f_score_average: int = 5  # 5-7 = Average
 
     # ==================== Data Fetching ====================
-    default_period: str = "1y"
-    default_interval: str = "1d"
-    cache_enabled: bool = True
     # Max cache age per resource, in hours. Older entries are refetched.
     # A value <= 0 disables expiry for that resource.
     cache_ttl_hours: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_CACHE_TTL_HOURS))

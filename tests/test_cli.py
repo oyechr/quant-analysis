@@ -305,13 +305,18 @@ class TestChatCommand:
 
         with patch("src.llm.chat_turn", return_value="Brief."):
             runner = CliRunner()
-            runner.invoke(
+            result = runner.invoke(
                 cli,
                 ["--output-dir", str(tmp_path), "chat", "AAPL", "--no-intro"],
                 input="/quit\n",
                 catch_exceptions=False,
             )
 
+        # The session started on the saved report and ended normally
+        assert result.exit_code == 0
+        assert "Chat: AAPL" in result.output
+        assert "Generating report" not in result.output
+        assert "Session ended." in result.output
         mock_gen_cls.return_value.generate_full_report.assert_not_called()
 
     @patch("src.cli.chat.ReportGenerator")
