@@ -5,7 +5,9 @@ Handles fetching historical market data from Yahoo Finance
 
 import json
 import logging
+import random
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any
 
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
 from .config import get_config
 from .utils.files import atomic_write, atomic_write_text, ticker_dir
@@ -82,6 +85,86 @@ def _is_empty(value: Any) -> bool:
     if isinstance(value, (pd.DataFrame, pd.Series)):
         return bool(value.empty)
     return not value
+
+
+# Retries after Yahoo answers HTTP 429. Waits double from the base and are
+# jittered, so worst case a call waits about 2.5-5, 5-10 and 10-20 seconds
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_BASE_SECONDS = 5.0
+RATE_LIMIT_MAX_SECONDS = 60.0
+
+
+class RateLimitBackoff:
+    """
+    Retry of Yahoo calls that hit a rate limit, with one pause for all threads.
+
+    yfinance raises `YFRateLimitError` on HTTP 429 from price history, info
+    and the other quote endpoints (statements come back empty instead, which
+    the callers' expired-cache fallback handles). After a 429 every thread
+    waits out the same pause before its next request, so concurrent fetches
+    don't keep Yahoo's limit tripped. Waits are exponential with equal jitter
+    (half fixed, half random), so threads that were throttled together don't
+    retry in step.
+    """
+
+    def __init__(
+        self,
+        retries: int = RATE_LIMIT_RETRIES,
+        base_seconds: float = RATE_LIMIT_BASE_SECONDS,
+        max_seconds: float = RATE_LIMIT_MAX_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        rng: Callable[[], float] = random.random,
+    ) -> None:
+        self.retries = retries
+        self.base_seconds = base_seconds
+        self.max_seconds = max_seconds
+        self._sleep = sleep
+        self._clock = clock
+        self._rng = rng
+        self._lock = threading.Lock()
+        self._resume_at = 0.0
+
+    def delay(self, attempt: int) -> float:
+        """Wait before retry `attempt + 1` (attempt counts from 0)."""
+        ceiling = min(self.max_seconds, self.base_seconds * 2.0**attempt)
+        return ceiling / 2 + self._rng() * ceiling / 2
+
+    def call[T](self, fn: Callable[[], T], what: str) -> T:
+        """`fn()`, retried on `YFRateLimitError`; the last one is raised."""
+        for attempt in range(self.retries + 1):
+            self._wait_for_pause()
+            try:
+                return fn()
+            except YFRateLimitError:
+                # Even after the last attempt: the next ticker shouldn't go straight in
+                wait = self.delay(attempt)
+                with self._lock:
+                    self._resume_at = max(self._resume_at, self._clock() + wait)
+                if attempt == self.retries:
+                    raise
+                logger.warning(
+                    f"Yahoo rate limit on {what}; retrying in {wait:.0f}s "
+                    f"({attempt + 1}/{self.retries})"
+                )
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _wait_for_pause(self) -> None:
+        with self._lock:
+            wait = self._resume_at - self._clock()
+        if wait > 0:
+            self._sleep(wait)
+
+
+# Shared by every DataFetcher, since Yahoo's limit is per client, not per fetcher
+_yahoo = RateLimitBackoff()
+
+
+def _is_rate_limit(e: Exception) -> bool:
+    if isinstance(e, YFRateLimitError):
+        return True
+    message = str(e).lower()
+    return "429" in message or "too many requests" in message or "rate limit" in message
 
 
 class DataFetcher:
@@ -190,14 +273,15 @@ class DataFetcher:
 
         # Fetch from Yahoo Finance
         logger.info(f"Fetching data for {ticker} from Yahoo Finance")
-        try:
+
+        def history() -> Any:  # yfinance is untyped
             stock = yf.Ticker(ticker)
-
             if start and end:
-                data = stock.history(start=start, end=end, interval=interval)
-            else:
-                data = stock.history(period=period, interval=interval)
+                return stock.history(start=start, end=end, interval=interval)
+            return stock.history(period=period, interval=interval)
 
+        try:
+            data = _yahoo.call(history, f"{ticker} prices")
             data = normalize_bar_index(clean_price_bars(data), interval)
             if data.empty:
                 raise ValueError(
@@ -246,7 +330,7 @@ class DataFetcher:
             return ConnectionError(
                 f"Request timeout for {ticker}. Yahoo Finance may be slow or unreachable."
             )
-        if "rate limit" in error_msg or "429" in error_msg:
+        if _is_rate_limit(e):
             return RuntimeError(
                 "Yahoo Finance rate limit exceeded. Please wait a few minutes before retrying."
             )
@@ -279,8 +363,8 @@ class DataFetcher:
                 return cached
 
         try:
-            stock = yf.Ticker(ticker)
-            info = stock.info
+            # A new Ticker per attempt: a failed .info marks it as fetched
+            info = _yahoo.call(lambda: yf.Ticker(ticker).info, f"{ticker} info")
 
             # Validate we got meaningful data (callers decide whether it matters:
             # a delisted name in a Yahoo peer list shouldn't warn). Throttled,
@@ -460,8 +544,12 @@ class DataFetcher:
                 return [str(t) for t in cached.get("tickers", [])]
 
         try:
-            group = yf.Industry(key) if kind == "industry" else yf.Sector(key)
-            top = group.top_companies
+
+            def top_companies() -> Any:  # yfinance is untyped
+                group = yf.Industry(key) if kind == "industry" else yf.Sector(key)
+                return group.top_companies
+
+            top = _yahoo.call(top_companies, f"{kind} {key}")
             if top is None or top.empty:
                 raise ValueError(f"no companies listed for {kind} {key!r}")
             symbols = top["symbol"] if "symbol" in top.columns else top.index
@@ -678,10 +766,9 @@ class DataFetcher:
 
         try:
             logger.info(f"Fetching news for {ticker}")
-            stock = yf.Ticker(ticker)
-
-            # Get news safely
-            news_data = getattr(stock, "news", [])
+            news_data = _yahoo.call(
+                lambda: getattr(yf.Ticker(ticker), "news", []), f"{ticker} news"
+            )
             news = news_data if isinstance(news_data, list) else []
 
             # Cache the result
@@ -869,12 +956,12 @@ class DataFetcher:
 
         try:
             logger.info(f"Fetching {resource_name} for {ticker}")
-            stock = yf.Ticker(ticker)
+            fetched = _yahoo.call(lambda: fetch_fn(yf.Ticker(ticker)), f"{ticker} {resource_name}")
             # yfinance returns None instead of an empty frame for some resources
             # (earnings dates of funds and new listings)
             result = {
                 k: v if v is not None else empty_result.get(k, pd.DataFrame())
-                for k, v in fetch_fn(stock).items()
+                for k, v in fetched.items()
             }
             # yfinance hides most failures (throttling included) behind empty
             # frames. Empty everywhere while the cache has data is a failed

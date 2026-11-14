@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 
 from src.config import AnalysisConfig, set_config
+from src.data_fetcher import RateLimitBackoff
 from tests.helpers import make_context, make_prices, make_statements
 
 SAMPLE_TICKERS = ("AAPL", "EXE.TO", "GJF.OL")
@@ -130,12 +131,14 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
     write data/, relative to the working directory; a test run from the repo
     once wrote into the real score history. yfinance goes through curl_cffi,
     which a socket block doesn't catch, so its entry points raise too until
-    `fake_market` replaces them.
+    `fake_market` replaces them. Each test gets its own rate-limit backoff, so
+    no pause carries over between tests, and a retry never really sleeps.
     """
     monkeypatch.chdir(tmp_path)
     set_config(AnalysisConfig())
     for name in ("Ticker", "Industry", "Sector"):
         monkeypatch.setattr(f"src.data_fetcher.yf.{name}", _no_yahoo)
+    monkeypatch.setattr("src.data_fetcher._yahoo", RateLimitBackoff(sleep=lambda seconds: None))
     monkeypatch.setattr(socket.socket, "connect", _no_network)
     yield
     set_config(AnalysisConfig())

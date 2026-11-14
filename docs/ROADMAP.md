@@ -18,12 +18,12 @@ Goal: make `quant` a practical companion for **finding** candidate tickers, **ve
 | 6 | Cleanup (do alongside the others) | Done (2026-10-24) |
 | 6b | Correctness review of the decision code | Done (2026-10-24; 10 fixes, live-checked) |
 | 7 | Construct: portfolio exposure and rebalance proposals | Done (7a-7c live-checked 2026-10-24; review score history 2026-10-25); optional: rebalance --fill |
-| 8 | Evidence: point-in-time fundamentals backtest, evidence-based weights | Planned (outline only) |
+| 8 | Evidence: point-in-time fundamentals backtest, evidence-based weights | Planned in detail (2026-11-14); next: 8a |
 | S1 | Habit: daily `changes` run with a notification, decision journal | Built offline (2026-11-04); live check pending |
-| R | Best-practice review fixes (docs/REVIEW-2026-11.md, batches A-I) | A done (2026-11-05, live-checked); B done (2026-11-10, live-checked); C and D done and live-checked (2026-11-11); E done and live-checked (2026-11-11); F done and live-checked (2026-11-11); G done and live-checked (2026-11-11; Q3 cache rerun after 16 Nov); **next: H**, then I |
+| R | Best-practice review fixes (docs/REVIEW-2026-11.md, batches A-I) | A done (2026-11-05, live-checked); B done (2026-11-10, live-checked); C and D done and live-checked (2026-11-11); E done and live-checked (2026-11-11); F done and live-checked (2026-11-11); G done and live-checked (2026-11-11; Q3 cache rerun after 16 Nov); H done (2026-11-12); I done (I-1 to I-4 committed; the rate-limit backoff done offline 2026-11-14, uncommitted). All batches closed |
 | - | Side items: quick wins, faster backtest | Planned (outline only) |
 
-## Current state and next session (updated 2026-11-11)
+## Current state and next session (updated 2026-11-14)
 
 **Next session, in order:**
 
@@ -35,7 +35,8 @@ Goal: make `quant` a practical companion for **finding** candidate tickers, **ve
 6. **Review Batch G (13F / discover):** done offline (2026-11-11, 887 tests): quarters built by report date with amendment types (a NEW HOLDINGS amendment no longer makes every other position an exit), rows summed per CUSIP without double counting, options and bonds left out, exits out of the consensus picks and clusters, distinct funds in convergence and contrarian, a daily accession check instead of a never-expiring cache, CUSIPs mapped with OpenFIGI, sectors through DataFetcher, a full momentum window, E/P for loss-makers, weekly correlations and covered weights in `compare`. Live-checked the same day over four runs (fixes from them are in REVIEW-2026-11.md); a plain `quant discover` after 16 November should pick up the Q3 filings through the accession check.
 7. **Review Batch H (chat):** done offline (2026-11-11): API errors keep the session and its history, empty replies are not kept, only `claude*` goes to Anthropic, OpenAI gets `max_completion_tokens` and a truncation note, and the unused `explain()` path is deleted. The live check found GitHub Models retired (30 July 2026; every request now gets a plain `OK`), so its code is removed (committed as d4e5041). The free-provider follow-up below is done offline (2026-11-12, 923 tests). Next: a live `quant chat AAPL`, then commit.
    - **Chat provider follow-up (decided 2026-11-11, built 2026-11-12 as a dedicated `google` provider with `llm_google_api_key` instead of `llm_base_url`; see REVIEW-2026-11.md, Batch H):** the user prefers Google's Gemini free tier over a paid key (the Anthropic API is billed separately from a Claude subscription). Add one optional `llm_base_url` setting so the OpenAI path can point at any OpenAI-compatible API: Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`, an AI Studio key in `llm_openai_api_key`, a Gemini model name in `llm_model`), and also Groq, OpenRouter `:free` models or a local Ollama. Default `llm_model` then becomes a Gemini Flash model when a base URL is set, or stays `claude-haiku-5-5`. Check before building: Google's current free-tier limits and model names, whether that endpoint accepts `max_completion_tokens` (else send `max_tokens` for non-OpenAI hosts), and that free-tier prompts may be used by Google (chat sends one ticker's report and score history, not holdings).
-8. Then Batch I as time allows (I-1 safety and bugs committed as 3ccf1fd; I-2 stricter ruff and mypy committed as cc0f51d, UP as a4e7bd1; I-3 packaging and CI committed as 9619451, green on Ubuntu and Windows; I-4 tidying done offline 2026-11-14, except the rate-limit backoff; see REVIEW-2026-11.md); then plan Phase 8.
+8. Batch I is done: I-1 safety and bugs (3ccf1fd), I-2 stricter ruff and mypy (cc0f51d, UP a4e7bd1), I-3 packaging and CI (9619451, green on Ubuntu and Windows), I-4 tidying (697e2e1). The last row, a shared rate-limit backoff for every Yahoo call, is done offline (2026-11-14, 1008 tests, uncommitted; see REVIEW-2026-11.md, Batch I). The daily task is registered again on the new computer.
+9. **Phase 8 is planned in detail (2026-11-14, below); the user accepted the proposed decision rule, universe and scope.** Next: commit the backoff, then build 8a.
 
 **2026-11-05:** S1 live-checked: the daily `changes` covers the 37 holdings, the journal works on a real entry. The first holdings run had been throttled and cached empty statements for every holding; fixed with the Batch A follow-ups (see REVIEW-2026-11.md, Batch A), and the bad history rows removed. Every holding now has a correct baseline from 2026-11-05. Still to do: register the scheduled task (README, "Daily check").
 
@@ -505,13 +506,54 @@ For restructuring the portfolio. `review` judges each holding alone and suggests
 - Live: `quant rebalance` and `quant rebalance --cash N --candidates watchlist` give sensible trades on the user's portfolio.
 - The README and this file are updated. No real holdings go in committed files.
 
-## Phase 8: Evidence (point-in-time fundamentals), outline
+## Phase 8: Evidence (point-in-time fundamentals)
 
-Phase 5 showed that the price-only part of the composite has no edge, and that fundamentals and valuation can't be tested honestly with Yahoo's restated statements.
+Phase 5 showed that the price-only part of the composite (technical 20% + risk 25%) has no edge, and that fundamentals and valuation (30% + 25%) can't be tested honestly with Yahoo's restated statements. Every Exit, Trim and Add in `review` and `rebalance` comes from that composite, so this phase decides whether it keeps its weight.
 
-- Use SEC EDGAR's free XBRL company facts, which record when each figure was filed, to rebuild the fundamental and valuation inputs as they were known at each month-end (US listings only).
-- Extend the backtest to those dimensions; keep, reweight or drop measures based on the results. Oslo stays heuristic (no free point-in-time source).
-- Also from Phase 5: a total-return benchmark (`^SP500TR`), since `^GSPC` has no dividends.
+**Planned 2026-11-14; the user accepted the decision rule, universe and scope below.**
+
+### Approach
+
+- **Data:** SEC EDGAR's XBRL company facts (`https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json`), free, one file per company. Each fact has `start`/`end`, `val`, `form`, `fy`/`fp` and `filed` (the date it became public). Ticker to CIK through `https://www.sec.gov/files/company_tickers.json`. US listings only; Oslo has no free point-in-time source and stays heuristic.
+- **Point-in-time rule:** at month-end D, a figure for a fiscal period is the value from the latest filing with `filed` <= D. A restatement filed after D is invisible at D; one filed before D replaces the original, as it did for investors then. Annual figures only in v1: duration facts of about a year (350-380 days) from 10-K, 10-K/A or 10-KT, instants at the fiscal year-end. The newest 5 fiscal years known at D are kept, so the 3-year CAGRs work.
+- **Test the real code:** build annual statements from those facts in Yahoo's layout (row names such as "Total Revenue", "Gross Profit", "Operating Cash Flow"; one column per fiscal year-end, newest first) plus a minimal point-in-time info dict (market cap, sector), and run the real `FundamentalAnalyzer` and the real `FundamentalScorer`/`ValuationScorer`. Then the test covers the code that makes decisions, not a textbook proxy. A row with several XBRL tags gets a fallback list, first match wins, e.g. revenue: `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet`, `RevenueFromContractWithCustomerIncludingAssessedTax`; gross profit: `GrossProfit`, else revenue minus `CostOfRevenue`/`CostOfGoodsAndServicesSold`. One test per mapped row.
+- **Market cap at D:** the unadjusted close at D times the latest shares outstanding filed by D (`dei:EntityCommonStockSharesOutstanding`, else `WeightedAverageNumberOfSharesOutstandingBasic`), adjusted for splits between the share count's date and D (Yahoo's split series). Yahoo's default Close is adjusted for splits *and* dividends; against as-reported shares it would misprice every valuation ratio before a split. So `fetch_ticker` gets an `auto_adjust` option (its own cache file): the raw close for market cap, the adjusted close for returns.
+- **Sector:** today's Yahoo sector, for the same bank/insurer/utility rules as the live scorer (`is_financial`, `applicable_quality_models`). Sectors rarely change; noted as a limit.
+- **SEC access:** factor the session out of `discovery/sources/edgar_13f.py` (User-Agent from `edgar_user_agent`, 10 requests/s, urllib3 `Retry` on 429/5xx) into a shared helper, and cache the company facts under `data/_edgar/facts/` for 7 days. About 500 requests for sp500, under two minutes.
+
+### Measures in v1
+
+| Group | Measure | How it is scored |
+|-------|---------|------------------|
+| Quality | Piotroski F, Altman Z (Z'' outside manufacturing), gross and operating margin, ROE (DuPont from statements), revenue and earnings growth (1y, 3y CAGR), accruals | The analyzer's values, then the scorer's sub-score curves |
+| Value | P/E (market cap / net income), FCF yield ((OCF - capex) / market cap) | The scorer's curves; book-to-market alongside as a standard reference (not in the scorer) |
+| Dimensions | Fundamental and valuation dimension scores from the measures above | `_build_result` coverage weighting, as live |
+| Red flags | The rules in `vetting/red_flags.py` that need only statements and price (Altman distress, negative FCF, and the like) | Flagged vs not flagged |
+
+**Not in v1 (no free point-in-time input):** PEG (past analyst estimates), the earnings-beat rate, dividend sustainability, DCF (needs point-in-time beta and WACC; possible in v2), Beneish (8 components, many tags; v2). They keep their weights and are labelled untested. TTM figures from 10-Qs (fresher than annual) are a v2 option.
+
+### Backtest
+
+- Reuse `backtest/engine.py` (month-ends, forward returns, beta, alpha) and `backtest/stats.py` (rank IC with Newey-West errors, quintile spread, hit rate, band tables) unchanged. No technical indicators per month, so no process pool is needed.
+- Window: from the first month-end with 2 fiscal years of XBRL for most of the universe (about 2011-12) to the last complete month, about 14 years. Horizons 3, 6 and 12 months (fundamentals move slowly). Benchmark `^SP500TR` (total return).
+- Three levels per measure: (1) the raw value's IC (does the measure predict?), (2) the sub-score's IC (does our 0-100 curve keep that ranking?), (3) the dimension score's IC.
+- CLI: `quant backtest sp500 --fundamentals [--years N] [--horizons 3,6,12]`; saved like the price backtest, with the caveats printed: survivorship (today's members; delisted firms have no Yahoo prices, which distorts return levels more than ranks), annual data up to 15 months old, current sectors, no costs.
+
+### Decision rule (fixed before any results)
+
+- **Primary test:** 12-month rank IC of the excess return over `^SP500TR`, on **sp500**, monthly cross-sections, Newey-West 95% CI. sp100 is only the first live check of the pipeline; no decision comes from it.
+- **A measure keeps its weight** if its IC is positive, the CI's lower bound is above zero, and the IC has the same sign in both halves of the window. Otherwise its weight in the default preset goes to zero (documented in `scoring/config.py` and the README). Passing measures keep their current weights: no fitting weights to point estimates.
+- **Curve check:** if the raw measure passes but its sub-score doesn't, the curve is wrong (direction or shape) and gets fixed; that is not a weight change.
+- **If both dimension scores fail**, the composite stops driving actions: `review` and `rebalance` lead with red flags and risk control (the ERC targets), and the score is shown as context. The exact form is decided with the results.
+- **Red flags:** a flag stays an Exit/Review trigger if flagged stocks' 12-month excess return is below the unflagged ones' with a CI that excludes zero; otherwise it is shown but no longer triggers an action.
+
+### Build order (a live check after each)
+
+- **8a: company facts and point-in-time statements.** The shared SEC helper, `company_tickers.json` mapping, the facts cache, the tag map, and `statements_as_of(facts, date)` returning Yahoo-layout annual frames. Offline tests on fake company-facts files: a fact filed after D is invisible; a restatement filed after D doesn't change D's statements, one filed before D does; tag fallbacks; fiscal years that don't end in December; a 10-K/A. Live check: the user runs a small script or command that prints AAPL's and KO's statements as of two dates, to compare against the filings by eye.
+- **8b: signals and the backtest.** The `auto_adjust` price option, point-in-time market cap with splits, the measures, scorer sub-scores and dimension scores per ticker-month, the red flags, `--fundamentals` in the CLI, `^SP500TR`. Offline tests with `fake_market` and fake facts, including a no-look-ahead test (changing later filings or prices leaves earlier signals unchanged) and a split between the share count and D.
+- **8c: live run and decision.** The user runs `quant backtest sp100 --fundamentals` (pipeline check), then `quant backtest sp500 --fundamentals`. The decision rule is applied as written; changes to weights, curves or actions get their own commit with before/after scores on the holdings.
+
+**Done when:** the backtest runs offline in tests and live on sp500, and each tested measure, dimension and red flag has a recorded keep/drop outcome under the rule above.
 
 ## Side items (alongside the phases), outline
 
