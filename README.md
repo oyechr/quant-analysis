@@ -9,7 +9,7 @@ A command-line companion for stock picking with free Yahoo Finance data. It help
 
 Everything is rule-based and explained in the output. It's built for a Norwegian investor (NOK base currency, Oslo listings, Nordnet's ASK and AF accounts), but works for any market Yahoo covers.
 
-> These are rule-based suggestions from free data, not advice. The Buy/Hold/Sell bands are rules of thumb: the backtest found no edge in the price-based part of the score, and the fundamental part can't be backtested with Yahoo's data (see [`quant backtest`](#quant-backtest)).
+> These are rule-based suggestions from free data, not advice. The Buy/Hold/Sell bands are rules of thumb: the backtest found no edge in the price-based part of the score, and the fundamental part is being tested on SEC filings as they were (see [`quant backtest`](#quant-backtest)).
 
 ## Quick start
 
@@ -394,12 +394,14 @@ quant watch EQNR.OL --interval 300 --count 5
 
 #### `quant backtest`
 
-How well did the price-based signals predict the next months?
+How well did the signals predict the next months? Two tests: the price-based signals on any universe, and with `--fundamentals` the fundamental and valuation measures on US companies.
 
 ```bash
 quant backtest sp100                         # 5 years; horizons 1, 3 and 6 months
 quant backtest obx --years 3 --horizons 1,3
 quant backtest watchlist --no-save
+quant backtest sp500 --fundamentals --years 14                  # from SEC filings as they were
+quant backtest sp500 --fundamentals --years 14 --price-scores   # plus the technical and risk scores
 ```
 
 **Method:**
@@ -429,9 +431,20 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 - **Rerun on OBX (November 2021 to October 2026):** the same picture. The technical score's top fifth trailed its bottom fifth by 3.5% over 3 months, at the edge of significance, and not significantly after the beta adjustment. Low volatility trailed by 6.4% over 3 months raw and 4.9% beta-adjusted, so part of its loss was low-beta stocks lagging a rising Oslo market.
 
 **Limits:**
-- Fundamentals and valuation can't be tested: Yahoo serves restated statements with no publication dates.
+- Fundamentals and valuation can't be tested this way: Yahoo serves restated statements with no publication dates. That is what `--fundamentals` is for.
 - The universe is today's constituents (survivorship bias).
 - Trades are at the close, with no costs.
+
+**With `--fundamentals`** the test runs on what each company had filed with the SEC by each month-end (see [`quant statements`](#quant-statements)), so it covers US filers only.
+
+- **Universe:** for `sp500`, the index as it was. Today's list is walked back through Wikipedia's table of changes, so a company counts only in the months it was a member, and companies that have left since are included as long as Yahoo still has their prices. Any other universe is today's list in every month, which is fine for checking that the pipeline works and nothing more.
+- **What is tested:** the raw measures behind the fundamental and valuation scores (Piotroski F, Altman Z, margins, ROE, growth rates, accruals, earnings yield, FCF yield, book-to-market), each sub-score and the two dimension scores from the real scorer, the screen's factor composite, 12-1 momentum and low volatility, three candidates the scorer doesn't use yet (gross profit over assets, net share issuance, asset growth), and the red flags that need only statements and a price. `--price-scores` adds the technical and risk scores and the composite of all four dimensions, at about 50 ms more per ticker-month.
+- **Market cap:** the close as quoted that day times the share count on file then, with splits accounted for. Each ticker's latest figure is checked against Yahoo's; one more than 15% off (usually a company with several share classes) is listed and left out of the value measures.
+- **Statistic:** the rank IC *within sector* against the 1-month forward return. Ranking inside each sector removes "software beat retail" from a measure such as gross margin. The whole-market and beta-adjusted ICs and the 3-, 6- and 12-month horizons are shown next to it as description.
+- **Decision rule,** fixed in [docs/ROADMAP.md](docs/ROADMAP.md) before any results: a measure is *confirmed* (interval above zero, positive in both halves of the window), *contradicted* (interval below zero) or *not confirmed*. A measure that is not confirmed keeps its weight only if it has published support elsewhere; a red flag keeps its role unless flagged stocks did significantly better.
+- **Output:** a verdict, the decision table, a curve check (each sub-score next to its raw measure, with the share of observations on a flat part of the curve), the red flags, coverage per year (members, with prices, with filings, missing), and the market cap check.
+- **Limits:** US large caps over about 14 years; annual figures only, so a signal can be 15 months old; today's sectors; former members without prices at Yahoo are missing; PEG, the earnings-beat rate, the DCF, dividend sustainability and Beneish have no free point-in-time input and are not tested.
+- The first run downloads each ticker's whole price history (about 1 MB each) and its SEC facts.
 
 #### `quant statements`
 

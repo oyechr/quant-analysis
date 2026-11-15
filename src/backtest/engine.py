@@ -111,6 +111,18 @@ def month_end_positions(index: pd.DatetimeIndex) -> dict[pd.Period, int]:
     }
 
 
+def analyze_window(
+    window: pd.DataFrame, benchmark_window: pd.DataFrame, benchmark_ticker: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The technical and risk analyses of one lookback window, as the scorer reads them."""
+    technical = TechnicalAnalyzer(window)
+    technical.calculate_all_indicators()
+    risk = RiskMetrics(benchmark_ticker=benchmark_ticker).calculate_scoring_metrics(
+        window, benchmark_window
+    )
+    return technical.get_summary(), risk
+
+
 def score_window(
     window: pd.DataFrame,
     benchmark_window: pd.DataFrame,
@@ -118,16 +130,12 @@ def score_window(
     config: ScoringConfig,
 ) -> dict[str, Any]:
     """Every signal from one lookback window of prices, plus the window's beta."""
-    technical = TechnicalAnalyzer(window)
-    technical.calculate_all_indicators()
-    risk = RiskMetrics(benchmark_ticker=benchmark_ticker).calculate_scoring_metrics(
-        window, benchmark_window
-    )
+    technical, risk = analyze_window(window, benchmark_window, benchmark_ticker)
     result = StockScorer(config=config).score(
         {
             "ticker": "",
             "info": {},
-            "technical_analysis": technical.get_summary(),
+            "technical_analysis": technical,
             "risk_analysis": risk,
         }
     )
@@ -141,6 +149,56 @@ def score_window(
         "low_vol": inverse_volatility(close),
         "beta": (risk.get("market_risk") or {}).get("beta"),
     }
+
+
+def benchmark_window_for(
+    window: pd.DataFrame, benchmark: pd.DataFrame, bench_dates: pd.DatetimeIndex
+) -> pd.DataFrame:
+    """The benchmark's lookback window up to the window's last trading date."""
+    # Exchanges keep different holidays, so the same date, not the same position
+    j = int(
+        bench_dates.searchsorted(
+            trading_dates(pd.DatetimeIndex(window.index[-1:]))[0], side="right"
+        )
+    )
+    return benchmark.iloc[max(0, j - LOOKBACK_BARS) : j]
+
+
+def forward_returns(
+    close: pd.Series,
+    ends: dict[pd.Period, int],
+    bench_close: pd.Series,
+    bench_ends: dict[pd.Period, int],
+    month: pd.Period,
+    horizons: Sequence[int],
+    last_month: pd.Period,
+    beta: float | None,
+    risk_free: float,
+) -> dict[str, float | None]:
+    """
+    ret_Hm, excess_Hm and alpha_Hm from `month`'s last bar, for each horizon.
+    None past the last complete month, where a month-end is missing, and
+    (alpha) without a beta.
+    """
+    row: dict[str, float | None] = {}
+    for h in horizons:
+        target = month + h
+        ret = excess = alpha = None
+        # Only complete months: the current month's last bar isn't its month-end
+        if target <= last_month and target in ends:
+            ret = float(close.iloc[ends[target]] / close.iloc[ends[month]] - 1)
+            if month in bench_ends and target in bench_ends:
+                bench_ret = float(
+                    bench_close.iloc[bench_ends[target]] / bench_close.iloc[bench_ends[month]] - 1
+                )
+                excess = ret - bench_ret
+                if beta is not None:
+                    rf = (1 + risk_free) ** (h / 12) - 1
+                    alpha = (ret - rf) - beta * (bench_ret - rf)
+        row[f"ret_{h}m"] = ret
+        row[f"excess_{h}m"] = excess
+        row[f"alpha_{h}m"] = alpha
+    return row
 
 
 def ticker_observations(
@@ -169,13 +227,7 @@ def ticker_observations(
         if i + 1 < LOOKBACK_BARS:
             continue
         window = prices.iloc[i + 1 - LOOKBACK_BARS : i + 1]
-        # The benchmark up to the same trading date (exchanges keep different holidays)
-        j = int(
-            bench_dates.searchsorted(
-                trading_dates(pd.DatetimeIndex(window.index[-1:]))[0], side="right"
-            )
-        )
-        benchmark_window = benchmark.iloc[max(0, j - LOOKBACK_BARS) : j]
+        benchmark_window = benchmark_window_for(window, benchmark, bench_dates)
 
         row: dict[str, Any] = {
             "month": str(month),
@@ -183,25 +235,19 @@ def ticker_observations(
             "benchmark": benchmark_ticker,
             **score_window(window, benchmark_window, benchmark_ticker, config),
         }
-        beta = row.get("beta")
-        for h in horizons:
-            target = month + h
-            ret = excess = alpha = None
-            # Only complete months: the current month's last bar isn't its month-end
-            if target <= last_month and target in ends:
-                ret = float(close.iloc[ends[target]] / close.iloc[i] - 1)
-                if month in bench_ends and target in bench_ends:
-                    bench_ret = float(
-                        bench_close.iloc[bench_ends[target]] / bench_close.iloc[bench_ends[month]]
-                        - 1
-                    )
-                    excess = ret - bench_ret
-                    if beta is not None:
-                        rf = (1 + risk_free) ** (h / 12) - 1
-                        alpha = (ret - rf) - beta * (bench_ret - rf)
-            row[f"ret_{h}m"] = ret
-            row[f"excess_{h}m"] = excess
-            row[f"alpha_{h}m"] = alpha
+        row.update(
+            forward_returns(
+                close,
+                ends,
+                bench_close,
+                bench_ends,
+                month,
+                horizons,
+                last_month,
+                row.get("beta"),
+                risk_free,
+            )
+        )
         rows.append(row)
     return rows
 

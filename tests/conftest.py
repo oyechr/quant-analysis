@@ -18,7 +18,7 @@ import pytest
 from yfinance.exceptions import YFRateLimitError
 
 from src.config import AnalysisConfig, set_config
-from src.data_fetcher import RateLimitBackoff
+from src.data_fetcher import RateLimitBackoff, adjusted_bars
 from tests.helpers import make_context, make_prices, make_statements
 
 SAMPLE_TICKERS = ("AAPL", "EXE.TO", "GJF.OL")
@@ -99,11 +99,20 @@ class FakeTicker:
         if self.symbol in self._market.failing:
             raise ConnectionError(f"simulated outage for {self.symbol}")
 
-    def history(self, period=None, interval="1d", start=None, end=None) -> pd.DataFrame:
+    def history(
+        self, period=None, interval="1d", start=None, end=None, auto_adjust=True
+    ) -> pd.DataFrame:
         self._check("history")
         if self.symbol in self._market.price_overrides:
-            return self._market.price_overrides[self.symbol]
-        return make_prices(self.symbol, seed=sum(map(ord, self.symbol)))
+            prices = self._market.price_overrides[self.symbol]
+        else:
+            prices = make_prices(self.symbol, seed=sum(map(ord, self.symbol)))
+        if auto_adjust:
+            # Yahoo's default: prices adjusted for dividends too, no Adj Close
+            return adjusted_bars(prices)
+        if "Adj Close" not in prices.columns:
+            return prices.assign(**{"Adj Close": prices["Close"]})
+        return prices
 
     @property
     def info(self) -> dict:

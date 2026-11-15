@@ -4,10 +4,10 @@ Goal: make `quant` a tool that improves real decisions: **finding** candidates, 
 
 This file is the handoff between sessions and looks ahead: read "Next" first, and update the status table when something lands. What is already built, and why it is built that way, is in [DESIGN.md](DESIGN.md). How to work on the code is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Next (updated 2026-11-14)
+## Next (updated 2026-11-15)
 
-1. **Phase 8b:** the index as it was, the measures, and the fundamentals backtest. (8a is live-checked; commit it first.)
-2. Then 8c, and the phases after it in the order of the status table. Phase 10 (hysteresis and trading costs) doesn't depend on Phase 8 and can be taken earlier as a short session.
+1. **Commit Phase 8b.** Its live check on `sp100` passed on 15 November, with fixes for what it showed (the change log's new Wikipedia page, a share count for multi-class companies).
+2. **Phase 8c:** the full run and the decision table (commands under "Build order" in Phase 8). Then the phases after it in the order of the status table. Phase 10 (hysteresis and trading costs) doesn't depend on Phase 8 and can be taken earlier as a short session.
 3. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
 
 Small open items are listed under "Open follow-ups" at the end.
@@ -18,7 +18,7 @@ Small open items are listed under "Open follow-ups" at the end.
 |-------|-------|--------|
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
 | S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); the first month is captured |
-| 8 | Evidence: point-in-time fundamentals backtest on US data | 8a done and live-checked 2026-11-14; next: 8b |
+| 8 | Evidence: point-in-time fundamentals backtest on US data | 8a and 8b done (8b live-checked on sp100, 2026-11-15); next: 8c |
 | 9 | Act on the evidence: weights, relative ranks as the signal | Outline; waits for 8c |
 | 10 | Turnover: signal hysteresis, trading costs in `rebalance` | Outline; independent of 8 |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
@@ -138,12 +138,18 @@ Each measure, dimension and price signal ends in one of three states:
 - **Vetted 2026-11-14** against the literature and the mechanics, at the user's request. Three corrections to the first draft: margins and Altman Z moved to the supported list (the draft had them without support, which was wrong); a confirmed measure keeps its weight whether or not it has published support (the draft would have zeroed it, which made no sense); and a sector needs 10 or more stocks in a month to be ranked.
 - **If both the fundamental and the valuation dimension are contradicted**, the composite stops driving actions: `review` and `rebalance` lead with red flags and risk control (the ERC targets), and the score is shown as context.
 - **Red flags** keep their Exit/Review role unless flagged stocks did significantly *better* than unflagged ones over the next 12 months. The sample is missing the companies that failed, so it can't show that a distress flag is harmless.
+- **Candidates (added 2026-11-15, before any results, while building 8b):** the table above says a candidate is scored in Phase 9 "if it passes" without saying what passing is, and "keeps its weight" means nothing for a measure that has none. A candidate passes only when *confirmed*. Not confirmed or contradicted, it is not added on this evidence.
+- **Sub-scores** get an outcome in the table for the curve check, but the decision is on the raw measure.
 
 ### Build order (a live check after each)
 
 - **8a: company facts and point-in-time statements. Done and live-checked 2026-11-14** (`src/edgar/`, `quant statements`; design in [DESIGN.md](DESIGN.md), "SEC filings"). AAPL as of December 2019 and June 2021 and KO as of March 2015 matched the 10-Ks on every figure compared, including the share figures across Apple's 2020 split.
-- **8b: universe, signals and the backtest.** Point-in-time membership from the change table, the `auto_adjust` price option, market cap with splits and its check against Yahoo, the measures and candidates, scorer sub-scores and dimension scores per ticker-month, the factor composite, the red flags, sector-neutral ICs, `--fundamentals` in the CLI. Offline tests with `fake_market` and fake facts, including a no-look-ahead test (changing later filings, prices or index changes leaves earlier signals unchanged) and a split between the share count and D.
-- **8c: live run and decision.** The user runs `quant backtest sp100 --fundamentals` (pipeline check), then `quant backtest sp500 --fundamentals`, then the price-only backtest on the same universe and window (about 75 minutes at today's 54 ms per ticker-month, unless the speed-up under "Open follow-ups" is done first). The rule is applied as written, and each measure's outcome is recorded in a table here.
+- **8b: universe, signals and the backtest. Done and live-checked 2026-11-15** (`quant backtest UNIVERSE --fundamentals [--price-scores]`; design, the live check and the known gaps in [DESIGN.md](DESIGN.md), "Backtest (fundamentals)"). The change table reaches back far enough: 16-30 changes a year from 2011, and 504-508 members a month in a 14-year window.
+- **8c: live run and decision.** In this order:
+  1. `quant backtest sp500 --fundamentals --years 14`: 781 tickers, of which about 280 are former members and many of those will have no prices. Roughly 15 minutes of scoring after the downloads (the whole price history per ticker, about 1 MB each).
+  2. Read COVERAGE before the verdict: "With filings" per year (the new-SEC-number gap), "Missing" per year (former members without prices), and the unmatched index changes.
+  3. `quant backtest sp500 --fundamentals --years 14 --price-scores` for the technical and risk scores and the full composite on the same universe and window (about 75 minutes more; everything is cached by then).
+  4. The rule is applied as written, and each measure's outcome is recorded in a table here.
 
 **Done when:** the backtest runs offline in tests and live on the S&P 500 as it was, and every tested measure, dimension, price signal and red flag has a recorded outcome under the rule above.
 
@@ -189,7 +195,9 @@ Small items carried over from finished phases. None blocks a phase.
 - **DCF:** the latest FCF is the base, so cyclicals at a capex peak look expensive (normalise over the cycle, or start from analyst growth); a proper FCFF from EBIT; the DDM is shown even for low-payout firms.
 - **`review`:** a `--no-peers` option if the first run of a day is too slow; a `rebalance --fill` option to top up Holds below target with leftover cash (asked, never decided); a journal entry straight from a `rebalance` trade.
 - **`screen`:** name the tickers the filters dropped, with the reason (now only in the saved JSON).
-- **Backtest speed:** 54 ms per ticker-month, 80% in `TechnicalAnalyzer`. Compute the indicators once over each ticker's history, then score in a process pool. Stay in Python (decided 2026-10-25). A total-return benchmark (`^SP500TR`) comes with Phase 8.
+- **Backtest speed:** 54 ms per ticker-month for the price scores, 80% in `TechnicalAnalyzer`. Compute the indicators once over each ticker's history, then score in a process pool. Stay in Python (decided 2026-10-25). The price-only backtest still uses the price index as benchmark; the fundamentals one uses `^SP500TR`.
+- **Fundamentals backtest coverage** (decide after 8c's coverage table): earlier filings of companies that changed SEC number in a reorganisation (a ticker to former-CIK map, checked against EDGAR); the handful of index members renamed since (FB to META and the like) counted from before they joined; a share count for BRK-B and V.
+- **Accruals sub-score:** a step function with four values, unlike the other curves; make it continuous if accruals keeps its weight after 8c.
 - **Hygiene:** the `_Book` refactor of `propose_trades`; moving the analyses' `format_markdown` ladders into `reporting`; the package is still called `src`; two processes recording score history in the same instant can lose one run's rows.
 
 ## Conventions

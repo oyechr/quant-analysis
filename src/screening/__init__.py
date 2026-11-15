@@ -14,10 +14,22 @@ from .screener import (
     parse_amount,
     save_screen,
 )
-from .universe import BUILTIN_INDEXES, Universe, list_universes, resolve_universe
+from .universe import (
+    BUILTIN_INDEXES,
+    INDEXES_WITH_HISTORY,
+    IndexChange,
+    IndexHistory,
+    Universe,
+    list_universes,
+    load_index_history,
+    resolve_universe,
+)
 
 __all__ = [
     "BUILTIN_INDEXES",
+    "INDEXES_WITH_HISTORY",
+    "IndexChange",
+    "IndexHistory",
     "ScreenCandidate",
     "ScreenFilters",
     "ScreenResult",
@@ -25,6 +37,7 @@ __all__ = [
     "Universe",
     "format_screen_table",
     "list_universes",
+    "load_index_history",
     "parse_amount",
     "resolve_universe",
     "save_screen",

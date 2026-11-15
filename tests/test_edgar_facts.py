@@ -4,7 +4,7 @@ import gzip
 import json
 import os
 import time
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -25,94 +25,7 @@ from src.edgar import (
     statements_as_of,
 )
 from src.edgar.facts import COMPANY_TICKERS_URL, FACTS_CACHE_VERSION
-
-SHARE_TAGS = (
-    "EntityCommonStockSharesOutstanding",
-    "CommonStockSharesOutstanding",
-    "CommonStockSharesIssued",
-    "TreasuryStockShares",
-    "WeightedAverageNumberOfDilutedSharesOutstanding",
-    "WeightedAverageNumberOfSharesOutstandingBasic",
-)
-PER_SHARE_TAGS = ("EarningsPerShareDiluted", "EarningsPerShareBasic")
-
-
-def flow(end: str, val: float, filed: str, days: int = 364, form: str = "10-K", **extra) -> dict:
-    """A duration fact: `days` up to `end`."""
-    start = (date.fromisoformat(end) - timedelta(days=days)).isoformat()
-    return {"start": start, "end": end, "val": val, "form": form, "filed": filed, **extra}
-
-
-def stock(end: str, val: float, filed: str, form: str = "10-K", **extra) -> dict:
-    """An instant fact (a balance sheet item, a share count)."""
-    return {"end": end, "val": val, "form": form, "filed": filed, **extra}
-
-
-def company(us_gaap: dict[str, list[dict]], dei: dict[str, list[dict]] | None = None) -> dict:
-    """Facts in the cache's shape (`slim_facts`), units chosen by concept."""
-
-    def units(concept: str, entries: list[dict]) -> dict[str, list[dict]]:
-        unit = (
-            "shares"
-            if concept in SHARE_TAGS
-            else "USD/shares"
-            if concept in PER_SHARE_TAGS
-            else "USD"
-        )
-        return {unit: entries}
-
-    return {
-        "cache_version": FACTS_CACHE_VERSION,
-        "cik": 1,
-        "entity": "Test Corp",
-        "facts": {
-            "us-gaap": {c: units(c, e) for c, e in us_gaap.items()},
-            "dei": {c: units(c, e) for c, e in (dei or {}).items()},
-        },
-    }
-
-
-def steady_company(first: int = 2016, last: int = 2020, growth: float = 0.08) -> dict:
-    """A profitable, growing company: each December year filed the next 15 February."""
-    us_gaap: dict[str, list[dict]] = {}
-
-    def add(tag: str, entry: dict) -> None:
-        us_gaap.setdefault(tag, []).append(entry)
-
-    for year in range(first, last + 1):
-        end, filed = f"{year}-12-31", f"{year + 1}-02-15"
-        rev = 100e9 * (1 + growth) ** (year - first)
-        net = rev * 0.2
-        for tag, value in {
-            "Revenues": rev,
-            "CostOfRevenue": rev * 0.55,
-            "OperatingIncomeLoss": rev * 0.28,
-            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": rev
-            * 0.27,
-            "InterestExpense": rev * 0.01,
-            "NetIncomeLoss": net,
-            "DepreciationDepletionAndAmortization": rev * 0.04,
-            "WeightedAverageNumberOfDilutedSharesOutstanding": 2.5e9,
-            "EarningsPerShareDiluted": net / 2.5e9,
-            "NetCashProvidedByUsedInOperatingActivities": net * 1.3,
-            "PaymentsToAcquirePropertyPlantAndEquipment": rev * 0.05,
-            "PaymentsOfDividends": net * 0.3,
-        }.items():
-            add(tag, flow(end, value, filed, days=365))
-        for tag, value in {
-            "Assets": rev * 1.5,
-            "AssetsCurrent": rev * 0.6,
-            "LiabilitiesCurrent": rev * 0.4,
-            "LiabilitiesAndStockholdersEquity": rev * 1.5,
-            "LongTermDebtNoncurrent": rev * 0.3,
-            "AccountsReceivableNetCurrent": rev * 0.1,
-            "RetainedEarningsAccumulatedDeficit": rev * 0.5,
-            "StockholdersEquity": rev * 0.7,
-            "CashAndCashEquivalentsAtCarryingValue": rev * 0.15,
-            "CommonStockSharesOutstanding": 2.5e9,
-        }.items():
-            add(tag, stock(end, value, filed))
-    return company(us_gaap)
+from tests.helpers import company, flow, steady_company, stock
 
 
 def value(filed_statements, statement: str, row: str, column: int = 0) -> float:

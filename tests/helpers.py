@@ -1,17 +1,19 @@
 """
 Plain builders shared by the tests: synthetic prices, statements and
-yfinance-shaped context, plus small report, scoring and red-flag records.
+yfinance-shaped context, small report, scoring and red-flag records, and
+SEC company facts.
 
 Fixtures live in conftest.py; anything a test imports lives here, so no test
 imports conftest or another test module.
 """
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from src.edgar.facts import FACTS_CACHE_VERSION
 from src.scoring.dimensions import DimensionResult
 from src.scoring.scorer import ScoringResult
 from src.vetting.red_flags import RedFlag
@@ -203,3 +205,101 @@ def make_report(price=100.0, currency="USD"):
 
 def make_flag(title, severity="medium"):
     return RedFlag(severity=severity, title=title, detail="", rule="test")
+
+
+# ==================== SEC company facts ====================
+
+SHARE_TAGS = (
+    "EntityCommonStockSharesOutstanding",
+    "CommonStockSharesOutstanding",
+    "CommonStockSharesIssued",
+    "TreasuryStockShares",
+    "WeightedAverageNumberOfDilutedSharesOutstanding",
+    "WeightedAverageNumberOfSharesOutstandingBasic",
+)
+PER_SHARE_TAGS = ("EarningsPerShareDiluted", "EarningsPerShareBasic")
+
+
+def flow(end: str, val: float, filed: str, days: int = 364, form: str = "10-K", **extra) -> dict:
+    """A duration fact: `days` up to `end`."""
+    start = (date.fromisoformat(end) - timedelta(days=days)).isoformat()
+    return {"start": start, "end": end, "val": val, "form": form, "filed": filed, **extra}
+
+
+def stock(end: str, val: float, filed: str, form: str = "10-K", **extra) -> dict:
+    """An instant fact (a balance sheet item, a share count)."""
+    return {"end": end, "val": val, "form": form, "filed": filed, **extra}
+
+
+def company(us_gaap: dict[str, list[dict]], dei: dict[str, list[dict]] | None = None) -> dict:
+    """Facts in the cache's shape (`slim_facts`), units chosen by concept."""
+
+    def units(concept: str, entries: list[dict]) -> dict[str, list[dict]]:
+        unit = (
+            "shares"
+            if concept in SHARE_TAGS
+            else "USD/shares"
+            if concept in PER_SHARE_TAGS
+            else "USD"
+        )
+        return {unit: entries}
+
+    return {
+        "cache_version": FACTS_CACHE_VERSION,
+        "cik": 1,
+        "entity": "Test Corp",
+        "facts": {
+            "us-gaap": {c: units(c, e) for c, e in us_gaap.items()},
+            "dei": {c: units(c, e) for c, e in (dei or {}).items()},
+        },
+    }
+
+
+def steady_company(
+    first: int = 2016,
+    last: int = 2020,
+    growth: float = 0.08,
+    revenue: float = 100e9,
+    net_margin: float = 0.2,
+    shares: float = 2.5e9,
+) -> dict:
+    """A profitable, growing company: each December year filed the next 15 February."""
+    us_gaap: dict[str, list[dict]] = {}
+
+    def add(tag: str, entry: dict) -> None:
+        us_gaap.setdefault(tag, []).append(entry)
+
+    for year in range(first, last + 1):
+        end, filed = f"{year}-12-31", f"{year + 1}-02-15"
+        rev = revenue * (1 + growth) ** (year - first)
+        net = rev * net_margin
+        for tag, value in {
+            "Revenues": rev,
+            "CostOfRevenue": rev * 0.55,
+            "OperatingIncomeLoss": rev * 0.28,
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": rev
+            * 0.27,
+            "InterestExpense": rev * 0.01,
+            "NetIncomeLoss": net,
+            "DepreciationDepletionAndAmortization": rev * 0.04,
+            "WeightedAverageNumberOfDilutedSharesOutstanding": shares,
+            "EarningsPerShareDiluted": net / shares,
+            "NetCashProvidedByUsedInOperatingActivities": net * 1.3,
+            "PaymentsToAcquirePropertyPlantAndEquipment": rev * 0.05,
+            "PaymentsOfDividends": net * 0.3,
+        }.items():
+            add(tag, flow(end, value, filed, days=365))
+        for tag, value in {
+            "Assets": rev * 1.5,
+            "AssetsCurrent": rev * 0.6,
+            "LiabilitiesCurrent": rev * 0.4,
+            "LiabilitiesAndStockholdersEquity": rev * 1.5,
+            "LongTermDebtNoncurrent": rev * 0.3,
+            "AccountsReceivableNetCurrent": rev * 0.1,
+            "RetainedEarningsAccumulatedDeficit": rev * 0.5,
+            "StockholdersEquity": rev * 0.7,
+            "CashAndCashEquivalentsAtCarryingValue": rev * 0.15,
+            "CommonStockSharesOutstanding": shares,
+        }.items():
+            add(tag, stock(end, value, filed))
+    return company(us_gaap)

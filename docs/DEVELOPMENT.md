@@ -30,7 +30,7 @@ Chain them with `&&` locally, so a failure stops the rest. `ruff check --fix` an
   - The autouse `_isolated` fixture runs every test in its own `tmp_path` working directory with default settings, and blocks the network. yfinance's `Ticker`, `Industry`, `Sector` and `screen` raise until `fake_market` replaces them (yfinance goes through curl_cffi, which a socket block alone misses). Commands read `portfolio/`, `watchlist.toml` and `config.json` and write `data/` in the working directory; before this, a test run from the repo once wrote into the real score history.
   - Use `tmp_path` as the cache dir.
   - `sample_data_dir` builds full reports for a few tickers once per session.
-  - Plain builders a test imports (`make_prices`, `make_statements`, `make_context`, `make_scoring`, `mock_report_data`, ...) live in `tests/helpers.py`. Fixtures stay in `conftest.py`. No test imports `conftest` or another test module, and no test edits `sys.path` (`pythonpath = ["."]` in pyproject.toml).
+  - Plain builders a test imports (`make_prices`, `make_statements`, `make_context`, `make_scoring`, `mock_report_data`, `steady_company` for SEC filings, ...) live in `tests/helpers.py`. Fixtures stay in `conftest.py`. No test imports `conftest` or another test module, and no test edits `sys.path` (`pythonpath = ["."]` in pyproject.toml).
 - **Live checks:** run against Yahoo by hand, with the commands in the README. A refactor is checked with before/after snapshots of the help pages, the CLI output and the report files.
 - **Private data stays out of git:**
   - Never put real holdings, amounts or account numbers in committed files: code, tests, docs or CLI help.
@@ -59,7 +59,7 @@ Chain them with `&&` locally, so a failure stops the rest. `ruff check --fix` an
 - **`tracking`** holds the watchlist, the score history (`data/_history/scores.csv`), `track_changes` and the decision journal (`journal.check_thesis` holds the broken/recheck rules). `utils.notify.toast` sends the Windows notification for `changes --notify`.
 - **`snapshots.take_snapshot`** saves a monthly capture per ticker (Yahoo's raw info, statements, earnings, estimates) under `data/_snapshots/YYYY-MM/`, with a manifest of the month's universe. `read_snapshot` returns the same frames the analyzers get from the cache. It is a record, not a cache: nothing may delete or rewrite an earlier month.
 - **`edgar`** is everything from the SEC: `SecClient` (one paced, retrying session, also used by the 13F source), `FactsStore` (ticker to CIK, and each company's XBRL facts, slimmed and cached under `data/_edgar/`), and `statements_as_of(facts, date, splits)`, which rebuilds the annual statements known on a date in the data fetcher's layout, so the real analyzers run on them. The row-to-concept map is data (`INCOME_ROWS`, `BALANCE_ROWS`, `CASH_FLOW_ROWS` in `edgar/statements.py`); add a concept there, with a test.
-- **`backtest.run_backtest`** scores price-only signals at past month-ends; `stats` computes IC, spreads and bands with Newey-West errors.
+- **`backtest.run_backtest`** scores price-only signals at past month-ends; `stats` computes IC, spreads and bands with Newey-West errors. **`backtest.run_fundamentals_backtest`** does the same for the fundamental and valuation measures of US filers, from SEC filings as they were (`point_in_time`), on the index as it was (`screening.load_index_history`); `decision` applies the rule in ROADMAP.md.
 - **Concurrency:** `utils.concurrency.run_concurrently(fn, items, workers)` yields `(item, result, error)` and never raises.
 - **Rendering:** each command's output is built as `vetting.render` sections (text and Markdown from the same `Section` list).
 
@@ -130,8 +130,11 @@ quant-analysis/
 |   +-- snapshots/
 |   |   +-- archive.py               # monthly point-in-time captures, manifest, resumable run
 |   +-- backtest/
-|   |   +-- engine.py                # point-in-time signals, forward returns
-|   |   +-- stats.py                 # IC, quintile spread, hit rate, bands
+|   |   +-- engine.py                # price signals at past month-ends, forward returns
+|   |   +-- point_in_time.py         # one company on a past date, from its SEC filings
+|   |   +-- fundamentals.py          # the fundamentals backtest on the index as it was
+|   |   +-- stats.py                 # IC (also within sector), quintile spread, hit rate, bands
+|   |   +-- decision.py              # the decision rule applied to the observations
 |   |   +-- render.py                # output and saving
 |   +-- comparison/
 |   |   +-- comparator.py            # compare, correlations, inverse-volatility weights

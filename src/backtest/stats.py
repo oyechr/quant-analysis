@@ -27,6 +27,7 @@ from ..scoring.config import SignalThresholds
 from .engine import SIGNALS
 
 MIN_CROSS_SECTION = 10  # tickers needed in a month for an IC or quintiles
+MIN_SECTOR_SIZE = 10  # tickers needed in a sector that month to be ranked within it
 QUANTILES = 5
 Z_95 = 1.96
 BANDS = ("Strong Buy", "Buy", "Hold", "Sell", "Strong Sell")
@@ -70,6 +71,52 @@ def monthly_ic(obs: pd.DataFrame, signal: str, returns: str) -> pd.Series:
         return float(group[signal].rank().corr(group[returns].rank()))
 
     return obs.groupby("month")[[signal, returns]].apply(ic)
+
+
+def rank_ic(obs: pd.DataFrame, signal: str, returns: str, within_sector: bool = False) -> pd.Series:
+    """
+    Rank correlation of signal and forward return, per month (NaN for a
+    month with fewer than MIN_CROSS_SECTION usable tickers).
+
+    Within sectors: the signal and the return are each ranked inside the
+    ticker's sector for that month, and the ranks of all sectors are pooled
+    into one correlation. A sector with fewer than MIN_SECTOR_SIZE usable
+    tickers that month is left out, and so is a ticker with no sector. What
+    is left of a measure is whether it picks the better stocks of a sector,
+    not whether it picks the better sector.
+
+    The same numbers as `monthly_ic` without sectors, computed for all months
+    at once.
+    """
+    months = obs["month"].unique()
+    keys = ["month", "sector"] if within_sector else ["month"]
+    data = obs[[*keys, signal, returns]].dropna()
+    data = data.astype({signal: float, returns: float})
+    if within_sector:
+        size = data.groupby(keys)[signal].transform("size")
+        data = data[size >= MIN_SECTOR_SIZE]
+    if data.empty:
+        return pd.Series(math.nan, index=pd.Index(sorted(months), name="month"))
+
+    groups = data.groupby(keys)
+    size = groups[signal].transform("size")
+    # Centred ranks in (0, 1): every group has the same mean, whatever its size
+    ranks = pd.DataFrame(
+        {
+            "month": data["month"],
+            "s": (groups[signal].rank() - 0.5) / size,
+            "r": (groups[returns].rank() - 0.5) / size,
+        }
+    )
+    by_month = ranks.groupby("month")
+    s = ranks["s"] - by_month["s"].transform("mean")
+    r = ranks["r"] - by_month["r"].transform("mean")
+    sums = pd.DataFrame({"month": ranks["month"], "sr": s * r, "ss": s * s, "rr": r * r})
+    totals = sums.groupby("month").sum()
+    spread = (totals["ss"] * totals["rr"]) ** 0.5
+    ic = pd.Series(totals["sr"] / spread.where(spread > 0))
+    ic = ic.where(by_month.size() >= MIN_CROSS_SECTION)
+    return ic.reindex(sorted(months)).rename_axis("month")
 
 
 def monthly_spread(obs: pd.DataFrame, signal: str, returns: str) -> pd.Series:

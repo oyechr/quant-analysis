@@ -72,6 +72,25 @@ def clean_price_bars(data: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def adjusted_bars(raw: pd.DataFrame) -> pd.DataFrame:
+    """
+    Bars fetched with `auto_adjust=False`, adjusted for dividends as well:
+    the frame Yahoo serves by default (Open, High, Low and Close scaled by
+    Adj Close / Close; no Adj Close column). One download then gives both the
+    quoted price, for a market cap, and total returns.
+    """
+    if raw is None or raw.empty or "Adj Close" not in raw.columns:
+        return raw
+    ratio = pd.to_numeric(raw["Adj Close"], errors="coerce") / pd.to_numeric(
+        raw["Close"], errors="coerce"
+    )
+    out = raw.drop(columns="Adj Close")
+    for column in ("Open", "High", "Low", "Close"):
+        if column in out.columns:
+            out[column] = out[column] * ratio
+    return out
+
+
 _INTRADAY_INTERVALS = frozenset({"1m", "2m", "5m", "15m", "30m", "60m", "90m", "1h"})
 
 
@@ -311,6 +330,7 @@ class DataFetcher:
         period: str = "1y",
         interval: str = "1d",
         use_cache: bool = True,
+        auto_adjust: bool = True,
     ) -> pd.DataFrame:
         """
         Fetch historical data for a single ticker
@@ -322,9 +342,17 @@ class DataFetcher:
             period: Period to fetch (1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, 10y, ytd, max)
             interval: Data interval (1m, 2m, 5m, 15m, 30m, 60m, 90m, 1h, 1d, 5d, 1wk, 1mo, 3mo)
             use_cache: Whether to use cached data if available
+            auto_adjust: True (the default) for prices adjusted for splits and
+                dividends, which give total returns. False for the prices as
+                Yahoo quotes them, adjusted for splits only, with the fully
+                adjusted close in an extra "Adj Close" column (see
+                `adjusted_bars`). A past market cap needs these: a
+                dividend-adjusted price times the shares of the day is too low.
+                Cached in its own file.
 
         Returns:
-            DataFrame with columns: Open, High, Low, Close, Volume, Adj Close
+            DataFrame with columns: Open, High, Low, Close, Volume, Dividends,
+            Stock Splits (and Adj Close without auto_adjust)
 
         Raises:
             ValueError: If ticker is invalid or parameters are incorrect
@@ -336,7 +364,7 @@ class DataFetcher:
         # Validate parameters
         self._validate_params(period, interval, start, end)
 
-        cache_file = self._get_cache_filename(ticker, start, end, period, interval)
+        cache_file = self._get_cache_filename(ticker, start, end, period, interval, auto_adjust)
 
         # Check cache. Invalid symbols are caught below when history() comes back empty.
         if use_cache and self._is_fresh(cache_file, "prices"):
@@ -346,12 +374,14 @@ class DataFetcher:
 
         # Fetch from Yahoo Finance
         logger.info(f"Fetching data for {ticker} from Yahoo Finance")
+        # Only passed when asked for, so the default request is yfinance's own
+        adjust: dict[str, Any] = {} if auto_adjust else {"auto_adjust": False}
 
         def history() -> Any:  # yfinance is untyped
             stock = yf.Ticker(ticker)
             if start and end:
-                return stock.history(start=start, end=end, interval=interval)
-            return stock.history(period=period, interval=interval)
+                return stock.history(start=start, end=end, interval=interval, **adjust)
+            return stock.history(period=period, interval=interval, **adjust)
 
         try:
             data = _yahoo.call(history, f"{ticker} prices")
@@ -1106,15 +1136,19 @@ class DataFetcher:
     # ==================== Legacy Methods ====================
 
     def _get_cache_filename(
-        self, ticker: str, start: str | None, end: str | None, period: str, interval: str
+        self,
+        ticker: str,
+        start: str | None,
+        end: str | None,
+        period: str,
+        interval: str,
+        auto_adjust: bool = True,
     ) -> Path:
         """Generate cache filename based on parameters (for CSV price data)"""
         # Create cache subdirectory
         cache_dir = ticker_dir(self.cache_dir, ticker) / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-        if start and end:
-            filename = f"prices_{start}_{end}_{interval}.csv"
-        else:
-            filename = f"prices_{period}_{interval}.csv"
-        return cache_dir / filename
+        span = f"{start}_{end}" if start and end else period
+        suffix = "" if auto_adjust else "_raw"
+        return cache_dir / f"prices_{span}_{interval}{suffix}.csv"

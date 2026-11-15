@@ -121,12 +121,19 @@ class TestDcfValuation:
 
 
 def _quarterly_dividends(per_year: dict) -> pd.Series:
-    """Quarterly payments; per_year maps a year to (payments made, amount each)."""
+    """
+    Quarterly payments; per_year maps a year to (payments made, amount each).
+    A payment dated after today is left out, so the current year can be given
+    in full whatever day the test runs.
+    """
+    today = pd.Timestamp.now().normalize()
     dates, amounts = [], []
     for year, (count, amount) in per_year.items():
         for quarter in range(count):
-            dates.append(pd.Timestamp(year=year, month=2 + 3 * quarter, day=15))
-            amounts.append(amount)
+            when = pd.Timestamp(year=year, month=2 + 3 * quarter, day=15)
+            if when <= today:
+                dates.append(when)
+                amounts.append(amount)
     return pd.Series(amounts, index=pd.DatetimeIndex(dates))
 
 
@@ -143,8 +150,10 @@ class TestDividends:
     def test_ddm_caps_perpetual_growth(self):
         this_year = pd.Timestamp.now().year
         analyzer = _analyzer()
+        # The current year keeps paying: without it, nothing falls in the last
+        # 12 months once 15 November has passed, and there is no DDM at all
         analyzer.dividends_data = _quarterly_dividends(
-            {this_year - 2: (4, 1.0), this_year - 1: (4, 1.5)}
+            {this_year - 2: (4, 1.0), this_year - 1: (4, 1.5), this_year: (4, 1.5)}
         )
         ddm = analyzer.calculate_ddm_valuation()
         assert ddm["assumptions"]["growth_rate_historical"] == pytest.approx(50.0)
@@ -198,7 +207,7 @@ class TestDividends:
         # 1 -> 2 -> 3 a quarter, then cut to 1.8: +21%/yr over 3 years, -40% last year
         analyzer.dividends_data = _quarterly_dividends(
             {this_year - 4: (4, 1.0), this_year - 3: (4, 2.0), this_year - 2: (4, 3.0)}
-            | {this_year - 1: (4, 1.8)}
+            | {this_year - 1: (4, 1.8), this_year: (4, 1.8)}
         )
         dividends = analyzer.analyze_dividends()
         assert dividends["dividend_growth_rate"] > 20

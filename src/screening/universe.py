@@ -5,14 +5,18 @@ Resolves what to screen: built-in index lists (fetched from Nasdaq's
 constituent API or Wikipedia, then cached), whole exchanges (Yahoo's
 screener), the latest `quant discover` consensus picks, a ticker file, or
 literal tickers.
+
+`load_index_history` also reads an index's change log, which gives its
+members on any past date (`IndexHistory.members_at`): a backtest on today's
+members only would test the survivors.
 """
 
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from io import StringIO
 from pathlib import Path
 
@@ -40,6 +44,8 @@ _NASDAQ_HEADERS = {
 NASDAQ_LIST_URL = "https://api.nasdaq.com/api/quote/list-type/{list_type}"
 _US_SHARE_CLASS = re.compile(r"^[A-Z]{1,5}\.[A-Z]$")  # BRK.B -> BRK-B on Yahoo
 _CUSIP = re.compile(r"^[0-9A-Z]{9}$")
+# What a change log's ticker cell may hold besides tickers: stray table markup
+_TICKER_TOKEN = re.compile(r"^[A-Za-z0-9]{1,6}([.\-][A-Za-z]{1,2})?$")
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,8 @@ class IndexSource:
     us_listing: bool = True  # convert share-class dots to Yahoo dashes
     min_expected: int = 10  # sanity check against grabbing the wrong table
     nasdaq_list: str | None = None  # list-type for api.nasdaq.com, e.g. "nasdaq100"
+    # Wikipedia page with the index's change table (date, added, removed), if any
+    changes_url: str | None = None
 
 
 BUILTIN_INDEXES: dict[str, IndexSource] = {
@@ -68,6 +76,7 @@ BUILTIN_INDEXES: dict[str, IndexSource] = {
         url="https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
         column_candidates=("Symbol", "Ticker"),
         min_expected=400,
+        changes_url="https://en.wikipedia.org/wiki/Historical_components_of_the_S%26P_500",
     ),
     "nasdaq100": IndexSource(
         name="nasdaq100",
@@ -406,6 +415,240 @@ def _is_changes_table(table: pd.DataFrame) -> bool:
         if isinstance(column, tuple)
     }
     return bool(groups & {"added", "removed"})
+
+
+# ==================== The index as it was ====================
+
+# Indexes with a change table (date, added, removed) on Wikipedia
+INDEXES_WITH_HISTORY = tuple(name for name, source in BUILTIN_INDEXES.items() if source.changes_url)
+
+
+@dataclass(frozen=True)
+class IndexChange:
+    """One row of an index's change log: who joined and who left on a date."""
+
+    effective: date
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+
+
+@dataclass
+class IndexHistory:
+    """
+    Today's members and the changes that led to them, so the membership on
+    any earlier date follows by undoing the changes after it.
+
+    The change table names each company by its ticker at the time. A company
+    that has since changed ticker (FB to META) is in today's list under the
+    new one, so undoing its addition finds nothing to remove and it counts as
+    a member from the start; `unmatched_steps` lists those.
+    """
+
+    name: str
+    tickers: list[str]
+    changes: list[IndexChange]  # newest first
+    fetched_at: str = ""
+
+    @property
+    def first_change(self) -> date | None:
+        """The oldest change on record; membership before it is unknown."""
+        return self.changes[-1].effective if self.changes else None
+
+    def members_at(self, when: date) -> frozenset[str]:
+        """The members at the close of `when` (a change counts from its effective date)."""
+        return self._walk([when])[0][when]
+
+    def members_by_month(self, months: Sequence[pd.Period]) -> dict[pd.Period, frozenset[str]]:
+        """The members on the last day of each month."""
+        ends = {month: month.end_time.date() for month in months}
+        by_date = self._walk(list(ends.values()))[0]
+        return {month: by_date[end] for month, end in ends.items()}
+
+    def unmatched_steps(self, since: date | None = None) -> list[str]:
+        """
+        Additions and removals that didn't fit the list when undone, as
+        "2013-12-23 +FB" (mostly tickers renamed since), newest first.
+
+        Args:
+            since: Only the changes effective on or after this date
+        """
+        return [
+            f"{when.isoformat()} {step}"
+            for when, step in self._walk([])[1]
+            if since is None or when >= since
+        ]
+
+    @property
+    def unmatched(self) -> int:
+        return len(self.unmatched_steps())
+
+    def changes_per_year(self) -> dict[int, int]:
+        counts: dict[int, int] = {}
+        for change in self.changes:
+            counts[change.effective.year] = counts.get(change.effective.year, 0) + 1
+        return dict(sorted(counts.items()))
+
+    def _walk(
+        self, dates: Sequence[date]
+    ) -> tuple[dict[date, frozenset[str]], list[tuple[date, str]]]:
+        """Membership at each date, undoing the changes from today backwards."""
+        members = set(self.tickers)
+        unmatched: list[tuple[date, str]] = []
+        result: dict[date, frozenset[str]] = {}
+        pending = sorted(set(dates), reverse=True)
+        for change in self.changes:
+            while pending and change.effective <= pending[0]:
+                result[pending.pop(0)] = frozenset(members)
+            for ticker in change.added:
+                if ticker in members:
+                    members.discard(ticker)
+                else:
+                    unmatched.append((change.effective, f"+{ticker}"))
+            for ticker in change.removed:
+                if ticker in members:
+                    unmatched.append((change.effective, f"-{ticker}"))
+                members.add(ticker)
+        for when in pending:
+            result[when] = frozenset(members)
+        return result, unmatched
+
+
+def parse_index_changes(html: str, source: IndexSource) -> list[IndexChange]:
+    """
+    An index's change log from its Wikipedia page, newest first: the table
+    with "Added" and "Removed" groups, each with a ticker column, and a date
+    column. Rows without a readable date or without any ticker are left out.
+    """
+    for table in pd.read_html(StringIO(html)):
+        if not _is_changes_table(table):
+            continue
+        columns = {
+            (_header_part(column[0]), _header_part(column[-1])): column for column in table.columns
+        }
+        date_column = next((c for (group, _), c in columns.items() if "date" in group), None)
+        added = next(
+            (c for (g, sub), c in columns.items() if g == "added" and sub in ("ticker", "symbol")),
+            None,
+        )
+        removed = next(
+            (
+                c
+                for (g, sub), c in columns.items()
+                if g == "removed" and sub in ("ticker", "symbol")
+            ),
+            None,
+        )
+        if date_column is None or (added is None and removed is None):
+            continue
+
+        changes: list[IndexChange] = []
+        for _, row in table.iterrows():
+            when = pd.to_datetime(
+                re.sub(r"\[[^\]]*\]", "", str(row[date_column])).strip(), errors="coerce"
+            )
+            if pd.isna(when):
+                continue
+            joined = _change_tickers(row[added], source) if added is not None else ()
+            left = _change_tickers(row[removed], source) if removed is not None else ()
+            if joined or left:
+                changes.append(IndexChange(when.date(), joined, left))
+        if changes:
+            # Stable, so rows of one date keep the page's order
+            return sorted(changes, key=lambda change: change.effective, reverse=True)
+    raise ValueError("No change table (date, added, removed) on the page")
+
+
+def _header_part(value: object) -> str:
+    return re.sub(r"\[[^\]]*\]", "", str(value)).strip().lower()
+
+
+def _change_tickers(cell: object, source: IndexSource) -> tuple[str, ...]:
+    if cell is None or (isinstance(cell, float) and pd.isna(cell)):
+        return ()
+    text = re.sub(r"\[[^\]]*\]", "", str(cell))
+    symbols = (
+        _to_yahoo(part, source) for part in re.split(r"[,/\s]+", text) if _TICKER_TOKEN.match(part)
+    )
+    return tuple(s for s in symbols if s)
+
+
+def load_index_history(
+    source: IndexSource,
+    data_dir: str = "data",
+    use_cache: bool = True,
+    fetch_text: Callable[[str], str] | None = None,
+    max_age_hours: float | None = None,
+) -> IndexHistory:
+    """
+    An index's members and its change log, fetched together (so the list
+    is the one the log leads to) and cached like the index lists, in
+    `<name>_history.json`. The log is on `source.changes_url`, or on the
+    constituents' page when the source names no other. An expired cache is
+    used when the refresh fails.
+
+    Raises:
+        ValueError: If the page can't be loaded or has no change table
+    """
+    cache_file = Path(data_dir) / "_universes" / f"{source.name}_history.json"
+    cached = _read_universe_cache(cache_file)
+    if use_cache and cached and _is_current(cached, max_age_hours):
+        return _history_from_cache(source.name, cached)
+
+    try:
+        fetch = fetch_text or _http_get
+        html = fetch(source.url)
+        changes_url = source.changes_url or source.url
+        history = IndexHistory(
+            name=source.name,
+            tickers=parse_constituents(html, source),
+            changes=parse_index_changes(
+                html if changes_url == source.url else fetch(changes_url), source
+            ),
+            fetched_at=datetime.now().isoformat(),
+        )
+    except Exception as e:
+        if cached:
+            logger.warning(f"Could not refresh the {source.name} change log ({e}); using the cache")
+            return _history_from_cache(source.name, cached)
+        raise ValueError(f"Could not load the {source.name} change log: {e}") from e
+
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(
+        cache_file,
+        json.dumps(
+            {
+                "source": source.url,
+                "fetched_at": history.fetched_at,
+                "tickers": history.tickers,
+                "changes": [
+                    {
+                        "date": change.effective.isoformat(),
+                        "added": list(change.added),
+                        "removed": list(change.removed),
+                    }
+                    for change in history.changes
+                ],
+            },
+            indent=1,
+        ),
+    )
+    return history
+
+
+def _history_from_cache(name: str, cached: dict) -> IndexHistory:
+    return IndexHistory(
+        name=name,
+        tickers=list(cached["tickers"]),
+        changes=[
+            IndexChange(
+                date.fromisoformat(change["date"]),
+                tuple(change.get("added") or ()),
+                tuple(change.get("removed") or ()),
+            )
+            for change in cached.get("changes") or []
+        ],
+        fetched_at=str(cached.get("fetched_at") or ""),
+    )
 
 
 def _clean_header(column: object) -> str:
