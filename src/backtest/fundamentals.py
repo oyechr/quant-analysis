@@ -337,6 +337,20 @@ def coverage_by_year(
     return coverage
 
 
+def members_without_filings(obs: pd.DataFrame, min_months: int = 12) -> dict[str, int]:
+    """
+    Ticker -> member months with prices but no annual report in use, for the
+    tickers with `min_months` or more of them, most first. Usually a company
+    whose earlier filings are under another SEC number
+    (`edgar.PREDECESSOR_CIKS`), or one that files no annual report on form 10-K.
+    """
+    if obs.empty or "fiscal_year_end" not in obs:
+        return {}
+    months = obs.loc[obs["fiscal_year_end"].isna()].groupby("ticker").size()
+    months = months[months >= min_months].sort_values(ascending=False, kind="stable")
+    return {str(ticker): int(count) for ticker, count in months.items()}
+
+
 def run_fundamentals_backtest(
     universe: PastUniverse,
     fetcher: DataFetcher | None = None,

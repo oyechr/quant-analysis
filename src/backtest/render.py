@@ -11,7 +11,7 @@ from ..utils.files import atomic_write, atomic_write_text
 from ..vetting.render import Section, Table, sections_to_markdown, sections_to_text
 from .decision import CONFIRMED, CONTRADICTED, NO_DATA, NOT_CONFIRMED, summarize_fundamentals
 from .engine import BacktestResult
-from .fundamentals import FundamentalsResult
+from .fundamentals import FundamentalsResult, members_without_filings
 from .point_in_time import SUB_SCORE
 from .stats import summarize
 
@@ -180,6 +180,7 @@ def fundamentals_to_dict(result: FundamentalsResult) -> dict[str, Any]:
         },
         "summary": summarize_fundamentals(obs, result.horizons) if not obs.empty else None,
         "coverage": result.coverage,
+        "without_filings": members_without_filings(obs),
         "index_changes": {
             "per_year": {str(year): count for year, count in result.changes_per_year.items()},
             "unmatched": result.unmatched_changes,
@@ -457,6 +458,15 @@ def _coverage_section(data: dict[str, Any]) -> Section:
             f"{len(unmatched)} additions or removals in the window didn't fit the list when "
             f"undone (mostly tickers renamed since): {', '.join(unmatched)}"
         )
+    without = data.get("without_filings") or {}
+    if without:
+        shown = [f"{ticker} ({months})" for ticker, months in list(without.items())[:25]]
+        blocks += [
+            "",
+            f"{len(without)} members had prices but no annual report in use for 12 or more "
+            "months (filings under an earlier SEC number, or no 10-K): "
+            f"{', '.join(shown)}{' ...' if len(without) > 25 else ''}",
+        ]
     check = data.get("market_cap_check") or {}
     mismatch = check.get("mismatch") or {}
     blocks += [

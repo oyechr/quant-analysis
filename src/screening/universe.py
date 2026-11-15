@@ -419,6 +419,24 @@ def _is_changes_table(table: pd.DataFrame) -> bool:
 
 # ==================== The index as it was ====================
 
+# A change table names each company by its ticker at the time. These have
+# changed ticker since and are still (or were later removed) under the new
+# one, so the log is read with today's: index -> {ticker then: ticker now}.
+# Without it, undoing the addition finds nothing to remove and the company
+# counts as a member from the start. Add a pair when a run's report lists an
+# unmatched step that is a rename.
+RENAMED_SINCE: dict[str, dict[str, str]] = {
+    "sp500": {
+        "FB": "META",  # Facebook, 2022
+        "FLT": "CPAY",  # Fleetcor to Corpay, 2024
+        "RE": "EG",  # Everest Re to Everest Group, 2023
+        "DLPH": "APTV",  # Delphi Automotive to Aptiv, 2017
+        "KORS": "CPRI",  # Michael Kors to Capri Holdings, 2019
+        "PCLN": "BKNG",  # Priceline to Booking Holdings, 2018
+        "SATS": "ECHO",  # EchoStar, 2026
+    },
+}
+
 # Indexes with a change table (date, added, removed) on Wikipedia
 INDEXES_WITH_HISTORY = tuple(name for name, source in BUILTIN_INDEXES.items() if source.changes_url)
 
@@ -569,7 +587,8 @@ def _change_tickers(cell: object, source: IndexSource) -> tuple[str, ...]:
     symbols = (
         _to_yahoo(part, source) for part in re.split(r"[,/\s]+", text) if _TICKER_TOKEN.match(part)
     )
-    return tuple(s for s in symbols if s)
+    renamed = RENAMED_SINCE.get(source.name, {})
+    return tuple(renamed.get(s, s) for s in symbols if s)
 
 
 def load_index_history(

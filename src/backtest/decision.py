@@ -14,7 +14,8 @@ return, mean over months, with a 95% interval.
     not confirmed   anything else
 
 A measure that is not confirmed keeps its weight only with published
-out-of-sample support (`Measure.supported`, decided beforehand). A red flag
+out-of-sample support (`Measure.supported`, decided beforehand). A candidate,
+which has that support and no weight yet, is added unless contradicted. A red flag
 keeps its role unless flagged stocks did significantly better than the
 others over the next 12 months.
 """
@@ -67,8 +68,10 @@ def action(measure: Measure, state: str) -> str:
     if measure.group == SUB_SCORE:
         return ""  # the curve check: the decision is on the raw measure
     if measure.group == CANDIDATE:
-        # A candidate has no weight to keep: it passes only when confirmed
-        return "passes: scored in Phase 9" if state == CONFIRMED else "not added"
+        # The standard of the supported measures: in, unless our sample speaks against it
+        if state == CONTRADICTED:
+            return "not added"
+        return "added in Phase 9" + ("" if state == CONFIRMED else " (not confirmed in our sample)")
     if measure.supported is None:  # dimensions and composites: the state is the result
         return ""
     if state == CONTRADICTED:

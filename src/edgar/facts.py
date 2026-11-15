@@ -54,6 +54,39 @@ SHARE_COUNT_CONCEPTS = (
 )
 _FACT_KEYS = ("start", "end", "val", "form", "filed", "accn")
 
+# A company that reorganises under a new holding company, or moves its seat,
+# gets a new SEC number, and its earlier filings stay under the old one.
+# Current number -> the earlier ones, newest first. Their facts are read as
+# the company's own.
+#
+# Each pair was checked on 2026-11-15 against the SEC's frames API
+# (api/xbrl/frames/us-gaap/Assets/USD/CY####Q#I.json): the successor's first
+# balance sheet repeats the predecessor's total assets on the same date.
+# Left out on purpose: mergers of equals (Dow and DuPont), a company that
+# came back from bankruptcy with new shares (Noble), and spin-offs, where the
+# earlier figures belong to another company's shareholders.
+#
+# To add one: `quant backtest sp500 --fundamentals` lists members with prices
+# and no filings; find the old number on EDGAR and check the assets match.
+PREDECESSOR_CIKS: dict[int, tuple[int, ...]] = {
+    1652044: (1288776,),  # Alphabet <- Google, 2015
+    1841666: (6769,),  # APA <- Apache, 2021
+    2012383: (1364742,),  # BlackRock, 2024
+    # Avago's 2015 balance sheet was restated by 0.7% in Broadcom's first report
+    1730168: (1649338, 1441634),  # Broadcom Inc <- Broadcom Ltd, 2018 <- Avago, 2016
+    1739940: (701221,),  # Cigna, 2018
+    1744489: (1001039,),  # Walt Disney, 2019
+    1688568: (23082,),  # DXC Technology <- Computer Sciences, 2017
+    2115436: (34088,),  # ExxonMobil, 2026
+    1707925: (884905,),  # Linde plc <- Praxair, 2018
+    1613103: (64670,),  # Medtronic plc <- Medtronic Inc, 2015
+    2152623: (1593538,),  # Navient, 2026
+    2041610: (813828,),  # Paramount Skydance <- Paramount Global, 2025
+    1585364: (820096,),  # Perrigo plc <- Perrigo Co, 2013
+    1792044: (1623613, 69499),  # Viatris <- Mylan N.V., 2020 <- Mylan Inc, 2015
+    1770450: (108772,),  # Xerox Holdings <- Xerox, 2019
+}
+
 
 def slim_facts(raw: dict[str, Any]) -> dict[str, Any]:
     """The part of a company facts file the cache keeps (see the module docstring)."""
@@ -74,6 +107,32 @@ def slim_facts(raw: dict[str, Any]) -> dict[str, Any]:
         "cik": raw.get("cik"),
         "entity": raw.get("entityName"),
         "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        "facts": facts,
+    }
+
+
+def merge_facts(own: dict[str, Any] | None, earlier: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """
+    A company's facts with those filed under its earlier SEC numbers added.
+    Which figure counts on a date is still decided by filing date, so a year
+    restated by the successor replaces the predecessor's, as it did then.
+    """
+    parts = [part for part in (own, *earlier) if part is not None]
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0]
+    facts: dict[str, dict[str, dict[str, list[dict[str, Any]]]]] = {}
+    for part in parts:
+        for taxonomy, concepts in (part.get("facts") or {}).items():
+            for concept, units in (concepts or {}).items():
+                for unit, entries in (units or {}).items():
+                    facts.setdefault(taxonomy, {}).setdefault(concept, {}).setdefault(
+                        unit, []
+                    ).extend(entries or [])
+    return {
+        **parts[0],
+        "predecessor_ciks": [part.get("cik") for part in parts[1:]],
         "facts": facts,
     }
 
@@ -135,12 +194,24 @@ class FactsStore:
     def company_facts(self, ticker: str, use_cache: bool = True) -> dict[str, Any] | None:
         """
         A company's slimmed facts (`slim_facts`), or None when the SEC has no
-        such ticker or no XBRL facts for it. A failed refresh falls back to
-        the cached file, however old.
+        such ticker or no XBRL facts for it. Facts filed under an earlier
+        SEC number (`PREDECESSOR_CIKS`) are included. A failed refresh falls
+        back to the cached file, however old.
         """
         cik = self.cik(ticker, use_cache)
         if cik is None:
             return None
+        return merge_facts(
+            self._facts_filed_under(cik, ticker, use_cache),
+            [
+                earlier
+                for number in PREDECESSOR_CIKS.get(cik, ())
+                if (earlier := self._facts_filed_under(number, ticker, use_cache)) is not None
+            ],
+        )
+
+    def _facts_filed_under(self, cik: int, ticker: str, use_cache: bool) -> dict[str, Any] | None:
+        """One SEC number's facts, from its cache file or the SEC."""
         path = self.facts_path(cik)
         cached = _read_gzip_json(path)
         if cached is not None and cached.get("cache_version") != FACTS_CACHE_VERSION:

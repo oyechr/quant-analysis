@@ -38,6 +38,7 @@ from src.backtest.fundamentals import (
     add_factor_composite,
     company_observations,
     coverage_by_year,
+    members_without_filings,
 )
 from src.backtest.point_in_time import (
     MEASURES,
@@ -171,6 +172,16 @@ class TestIndexHistory:
         assert history.unmatched_steps() == ["2013-12-23 +FB"]
         assert history.unmatched_steps(since=date(2014, 1, 1)) == []
         assert history.members_at(date(2013, 1, 1)) == {"A", "META", "OLD"}
+
+    def test_a_known_rename_is_read_with_todays_ticker(self):
+        html = _change_log([("2013-12-23", "FB", "OLD"), ("2018-02-27", "PCLN", "")])
+
+        changes = parse_index_changes(html, BUILTIN_INDEXES["sp500"])
+        history = IndexHistory("sp500", ["A", "META", "BKNG"], changes)
+
+        assert [change.added for change in changes] == [("BKNG",), ("META",)]
+        assert history.unmatched == 0
+        assert history.members_at(date(2013, 1, 1)) == {"A", "OLD"}
 
     def test_a_later_change_leaves_earlier_members_as_they_were(self):
         before = self._history()
@@ -622,6 +633,21 @@ def test_coverage_counts_members_with_prices_filings_and_missing():
     assert coverage_by_year(months, members, pd.DataFrame())[0]["missing"] == 3
 
 
+def test_members_with_prices_and_no_filings_are_named():
+    def rows(ticker: str, filed: int, unfiled: int) -> list[dict]:
+        return [
+            {"ticker": ticker, "fiscal_year_end": "2024-12-31" if i < filed else None}
+            for i in range(filed + unfiled)
+        ]
+
+    obs = pd.DataFrame(
+        rows("OK", 24, 0) + rows("LATE", 10, 14) + rows("NEVER", 0, 30) + rows("FEW", 20, 3)
+    )
+
+    assert members_without_filings(obs) == {"NEVER": 30, "LATE": 14}
+    assert members_without_filings(pd.DataFrame()) == {}
+
+
 # ==================== Statistics and the rule ====================
 
 
@@ -729,8 +755,9 @@ class TestDecision:
         assert action(unsupported, CONFIRMED) == "keeps its weight (in our sample only)"
         assert action(unsupported, NOT_CONFIRMED) == "weight zero (no published support)"
         assert action(unsupported, CONTRADICTED) == "weight zero"
-        assert action(candidate, CONFIRMED) == "passes: scored in Phase 9"
-        assert action(candidate, NOT_CONFIRMED) == action(candidate, CONTRADICTED) == "not added"
+        assert action(candidate, CONFIRMED) == "added in Phase 9"
+        assert action(candidate, NOT_CONFIRMED) == "added in Phase 9 (not confirmed in our sample)"
+        assert action(candidate, CONTRADICTED) == "not added"
         for measure in (dimension, curve):
             assert action(measure, CONTRADICTED) == ""
         assert action(supported, NO_DATA) == ""
@@ -766,8 +793,8 @@ class TestDecision:
             "roe": (NOT_CONFIRMED, "keeps its weight (not confirmed in our sample)"),
             "revenue_growth_1y": (NOT_CONFIRMED, "weight zero (no published support)"),
             "earnings_growth_1y": (CONFIRMED, "keeps its weight (in our sample only)"),
-            "net_issuance": (CONFIRMED, "passes: scored in Phase 9"),
-            "asset_growth": (NOT_CONFIRMED, "not added"),
+            "net_issuance": (CONFIRMED, "added in Phase 9"),
+            "asset_growth": (NOT_CONFIRMED, "added in Phase 9 (not confirmed in our sample)"),
             "fundamental": (CONTRADICTED, ""),
             "valuation": (CONTRADICTED, ""),
         }

@@ -24,9 +24,11 @@ stock split is in pre-split shares while the years restated after it are not.
 Pass the split history to put every year on the share basis of the date.
 """
 
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from statistics import median
 from typing import Any
 
 import pandas as pd
@@ -42,6 +44,24 @@ MIN_YEAR_GAP_DAYS = 300
 
 USD, SHARES, PER_SHARE = "USD", "shares", "USD/shares"
 US_GAAP, DEI = "us-gaap", "dei"
+
+# Where a share count can come from, best first (see `shares_as_of`)
+_SHARE_COUNT_SOURCES = (
+    (DEI, "EntityCommonStockSharesOutstanding"),
+    (US_GAAP, "CommonStockSharesOutstanding"),
+    (US_GAAP, "WeightedAverageNumberOfDilutedSharesOutstanding"),
+    (US_GAAP, "WeightedAverageNumberOfSharesOutstandingBasic"),
+)
+# A share figure is checked against the median of those filed in this many
+# days up to the newest filing, and must be within this factor of it. The
+# errors seen are 5 times off or more; a merger rarely triples the count.
+SHARE_COUNT_WINDOW_DAYS = 400
+SHARE_COUNT_BAND = 3.0
+MIN_EPS_FOR_IMPLIED = 0.10  # dollars a share
+# No listed company has fewer shares than this. A smaller figure is a shell's
+# (a new holding company reports its own 100 or 1,000 shares until the
+# reorganisation or spin-off is done) or one in millions with the unit lost.
+MIN_PLAUSIBLE_SHARES = 100_000
 
 
 @dataclass(frozen=True)
@@ -64,6 +84,7 @@ INCOME_ROWS = (
             "RevenueFromContractWithCustomerIncludingAssessedTax",
             "SalesRevenueGoodsNet",
             "RevenuesNetOfInterestExpense",
+            "RevenuesExcludingInterestAndDividends",  # asset managers (BlackRock to 2017)
         ),
     ),
     Row("Cost Of Revenue", ("CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold")),
@@ -494,9 +515,23 @@ def shares_as_of(facts: Mapping[str, Any], as_of: date, splits: Splits = ()) -> 
     """
     The latest share count filed by `as_of`, on that date's share basis.
 
-    Sources, in order: the count on a filing's cover page (quarterly reports
-    included, so it is at most a few months old), the balance sheet's count,
-    then the diluted and basic weighted averages.
+    Sources: the count on a filing's cover page (quarterly reports included,
+    so it is at most a few months old), the balance sheet's count, then the
+    diluted and basic weighted averages. The figure filed last is used, and
+    that order decides within one filing. A source the company stopped
+    reporting therefore gives way: Visa's and Alphabet's last cover-page
+    count in company facts is from 2010.
+
+    Filings get these figures wrong: a cover page a thousand or a million
+    times off (Oracle's September 2012 quarterly report says 4.8 quadrillion
+    shares), statements with every share figure in thousands (ConocoPhillips,
+    Garmin), a subsidiary's own 1,000 shares, a figure from before a split in
+    a later filing. A figure under MIN_PLAUSIBLE_SHARES is not a count at all.
+    The others must be within SHARE_COUNT_BAND of an anchor:
+    net income over diluted EPS from the annual reports (`_implied_shares`),
+    or, without one, the median of the figures filed in the last
+    SHARE_COUNT_WINDOW_DAYS. One that isn't is passed over for the next, and
+    with none left the anchor itself is the count.
 
     Company facts leave out figures reported per share class, so for a company
     with several classes (GOOGL, BRK-B, META) the cover-page count is missing
@@ -504,32 +539,76 @@ def shares_as_of(facts: Mapping[str, Any], as_of: date, splits: Splits = ()) -> 
     cap it gives against another source before using it.
     """
     cutoff = as_of.isoformat()
-    for taxonomy, concept in (
-        (DEI, "EntityCommonStockSharesOutstanding"),
-        (US_GAAP, "CommonStockSharesOutstanding"),
-        (US_GAAP, "WeightedAverageNumberOfDilutedSharesOutstanding"),
-        (US_GAAP, "WeightedAverageNumberOfSharesOutstandingBasic"),
-    ):
-        usable = [
-            entry
-            for entry in _entries(facts, taxonomy, concept, SHARES)
-            if entry.get("filed")
-            and entry.get("end")
-            and entry.get("val")
-            and entry["filed"] <= cutoff
-        ]
-        if not usable:
-            continue
-        latest = max(usable, key=lambda e: (e["filed"], e["end"], str(e.get("accn") or "")))
-        counted_on = date.fromisoformat(latest["end"])
-        filed = date.fromisoformat(latest["filed"])
-        # A cover-page count is in the shares of its own date; a figure in the
-        # statements is restated for any split before the filing
-        basis = counted_on if taxonomy == DEI else filed
-        return ShareCount(
-            shares=float(latest["val"]) * split_factor(splits, basis, as_of),
-            counted_on=counted_on,
-            filed=filed,
-            source=concept,
-        )
-    return None
+    # (filing date, source rank, period end, accession) orders the candidates;
+    # then the readings of the figure on the basis of `as_of`, and its concept
+    found: list[tuple[tuple[str, int, str, str], tuple[float, ...], str]] = []
+    for rank, (taxonomy, concept) in enumerate(_SHARE_COUNT_SOURCES):
+        for entry in _entries(facts, taxonomy, concept, SHARES):
+            filed, end, value = entry.get("filed"), entry.get("end"), entry.get("val")
+            if not filed or not end or not value or filed > cutoff:
+                continue
+            if float(value) < MIN_PLAUSIBLE_SHARES:
+                continue
+            # A figure in the statements is restated for any split before the
+            # filing. A cover-page count is in the shares of its own date, but
+            # some filers date it at the period's end while counting later: with
+            # a split in between, both readings are kept and the anchor decides.
+            after_filing = split_factor(splits, date.fromisoformat(filed), as_of)
+            readings: tuple[float, ...] = (float(value) * after_filing,)
+            if taxonomy == DEI:
+                between = split_factor(splits, date.fromisoformat(end), date.fromisoformat(filed))
+                if between != 1.0:
+                    readings = (readings[0] * between, readings[0])
+            found.append(((filed, -rank, end, str(entry.get("accn") or "")), readings, concept))
+
+    implied = _implied_shares(facts, as_of, splits)
+    if not found:
+        return implied
+    found.sort(key=lambda candidate: candidate[0], reverse=True)
+    newest_filing = date.fromisoformat(found[0][0][0])
+    window_start = (newest_filing - timedelta(days=SHARE_COUNT_WINDOW_DAYS)).isoformat()
+    recent = [candidate for candidate in found if candidate[0][0] >= window_start]
+    anchor = (
+        implied.shares if implied is not None else median(candidate[1][0] for candidate in recent)
+    )
+    for (filed, _, end, _), readings, concept in recent:
+        shares = min(readings, key=lambda reading: abs(math.log(reading / anchor)))
+        if anchor / SHARE_COUNT_BAND <= shares <= anchor * SHARE_COUNT_BAND:
+            return ShareCount(
+                shares=shares,
+                counted_on=date.fromisoformat(end),
+                filed=date.fromisoformat(filed),
+                source=concept,
+            )
+    if implied is not None:
+        return implied
+    (filed, _, end, _), readings, concept = recent[0]
+    return ShareCount(readings[0], date.fromisoformat(end), date.fromisoformat(filed), concept)
+
+
+def _implied_shares(facts: Mapping[str, Any], as_of: date, splits: Splits) -> ShareCount | None:
+    """
+    Net income over diluted earnings per share, from the annual reports filed
+    by `as_of`: the median of the newest three fiscal years, on the share basis
+    of `as_of`. Both figures are in dollars, so it is right where a share figure
+    is in the wrong unit, and it covers every share class. A year whose EPS is
+    under MIN_EPS_FOR_IMPLIED in size says too little and is left out.
+    """
+    income = _latest_by_period(_entries(facts, US_GAAP, "NetIncomeLoss", USD), as_of, False)
+    per_share = _latest_by_period(
+        _entries(facts, US_GAAP, "EarningsPerShareDiluted", PER_SHARE), as_of, False
+    )
+    implied: list[tuple[date, date, float]] = []
+    for end in sorted(set(income) & set(per_share), reverse=True)[:3]:
+        eps, filed = per_share[end]
+        if abs(eps) >= MIN_EPS_FOR_IMPLIED and income[end][0] / eps > 0:
+            # EPS filed before a split is per pre-split share
+            implied.append((end, filed, income[end][0] / eps * split_factor(splits, filed, as_of)))
+    if not implied:
+        return None
+    return ShareCount(
+        shares=median(shares for _, _, shares in implied),
+        counted_on=implied[0][0],
+        filed=implied[0][1],
+        source="NetIncomeLoss / EarningsPerShareDiluted",
+    )

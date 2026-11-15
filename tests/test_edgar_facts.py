@@ -447,12 +447,12 @@ class TestSplits:
 
     def test_share_count_prefers_the_freshest_cover_page(self):
         facts = company(
-            {"CommonStockSharesOutstanding": [stock("2019-12-31", 900.0, "2020-02-15")]},
+            {"CommonStockSharesOutstanding": [stock("2019-12-31", 900.0e6, "2020-02-15")]},
             dei={
                 "EntityCommonStockSharesOutstanding": [
-                    stock("2020-01-31", 1000.0, "2020-02-15"),
-                    stock("2020-04-17", 990.0, "2020-05-01", form="10-Q"),
-                    stock("2020-07-17", 980.0, "2020-07-31", form="10-Q"),
+                    stock("2020-01-31", 1000.0e6, "2020-02-15"),
+                    stock("2020-04-17", 990.0e6, "2020-05-01", form="10-Q"),
+                    stock("2020-07-17", 980.0e6, "2020-07-31", form="10-Q"),
                 ]
             },
         )
@@ -461,7 +461,7 @@ class TestSplits:
 
         assert count is not None
         assert (count.shares, count.counted_on, count.filed) == (
-            990.0,
+            990.0e6,
             date(2020, 4, 17),
             date(2020, 5, 1),
         )
@@ -469,23 +469,162 @@ class TestSplits:
 
     def test_share_count_falls_back_to_the_statements(self):
         balance = company(
-            {"CommonStockSharesOutstanding": [stock("2019-12-31", 900.0, "2020-02-15")]}
+            {"CommonStockSharesOutstanding": [stock("2019-12-31", 900.0e6, "2020-02-15")]}
         )
         average = company(
             {
                 "WeightedAverageNumberOfSharesOutstandingBasic": [
-                    flow("2019-12-31", 880.0, "2020-02-15")
+                    flow("2019-12-31", 880.0e6, "2020-02-15")
                 ],
                 "WeightedAverageNumberOfDilutedSharesOutstanding": [
-                    flow("2019-12-31", 890.0, "2020-02-15")
+                    flow("2019-12-31", 890.0e6, "2020-02-15")
                 ],
             }
         )
 
         assert shares_as_of(balance, date(2020, 6, 30)).source == "CommonStockSharesOutstanding"  # type: ignore[union-attr]
-        assert shares_as_of(average, date(2020, 6, 30)).shares == 890.0  # type: ignore[union-attr]
+        assert shares_as_of(average, date(2020, 6, 30)).shares == 890.0e6  # type: ignore[union-attr]
         assert shares_as_of(balance, date(2020, 1, 1)) is None
         assert shares_as_of(company({}), date(2020, 6, 30)) is None
+
+    def test_a_source_the_company_stopped_reporting_gives_way_to_a_newer_one(self):
+        # Several share classes from 2011: the cover-page count is no longer in the facts
+        facts = company(
+            {
+                "WeightedAverageNumberOfDilutedSharesOutstanding": [
+                    flow("2010-12-31", 320.0e6, "2011-02-15"),
+                    flow("2019-12-31", 690.0e6, "2020-02-15"),
+                ]
+            },
+            dei={
+                "EntityCommonStockSharesOutstanding": [stock("2010-01-31", 240.0e6, "2010-02-12")]
+            },
+        )
+
+        early = shares_as_of(facts, date(2010, 6, 30))
+        late = shares_as_of(facts, date(2020, 6, 30))
+
+        assert (early.shares, early.source) == (240.0e6, "EntityCommonStockSharesOutstanding")  # type: ignore[union-attr]
+        assert (late.shares, late.filed) == (690.0e6, date(2020, 2, 15))  # type: ignore[union-attr]
+
+    def _quarterly_counts(self, cover: list[float]) -> dict:
+        """Four quarterly filings: the cover-page count as given, the diluted average 190 million."""
+        filed = ["2020-02-07", "2020-05-05", "2020-07-31", "2020-10-30"]
+        ends = ["2019-12-31", "2020-03-31", "2020-06-30", "2020-09-30"]
+        return company(
+            {
+                "WeightedAverageNumberOfDilutedSharesOutstanding": [
+                    flow(end, 190.0e6, day, days=90, form="10-Q")
+                    for end, day in zip(ends, filed, strict=True)
+                ]
+            },
+            dei={
+                "EntityCommonStockSharesOutstanding": [
+                    stock(end, count, day, form="10-Q")
+                    for end, count, day in zip(ends, cover, filed, strict=True)
+                ]
+            },
+        )
+
+    def test_a_cover_page_count_a_million_times_off_is_passed_over(self):
+        # As filed by Arthur J. Gallagher in 2020: two quarterly cover pages in the wrong unit
+        facts = self._quarterly_counts([188e6, 189.6e12, 191.5e12, 192.3e6])
+
+        counts = [
+            shares_as_of(facts, date(2020, month, 28)).shares  # type: ignore[union-attr]
+            for month in (2, 6, 8, 11)
+        ]
+
+        assert counts == [188e6, 190e6, 190e6, 192.3e6]
+
+    def test_a_subsidiarys_own_thousand_shares_is_passed_over(self):
+        facts = self._quarterly_counts([188e6, 1000.0, 1000.0, 1000.0])
+        for entry in facts["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"][
+            "shares"
+        ]:
+            entry["val"] = 190e6
+
+        count = shares_as_of(facts, date(2020, 12, 31))
+
+        assert count.shares == 190e6  # type: ignore[union-attr]
+        assert count.source == "WeightedAverageNumberOfDilutedSharesOutstanding"  # type: ignore[union-attr]
+
+    def test_a_count_that_doubles_in_a_merger_is_believed(self):
+        facts = self._quarterly_counts([188.0e6, 189.0e6, 380.0e6, 381.0e6])
+
+        assert shares_as_of(facts, date(2020, 8, 31)).shares == 380.0e6  # type: ignore[union-attr]
+
+    def _with_earnings(self, facts: dict, net_income: float, eps: float) -> dict:
+        """Add an annual report whose net income and diluted EPS imply the share count."""
+        gaap = facts["facts"]["us-gaap"]
+        gaap["NetIncomeLoss"] = {"USD": [flow("2019-12-31", net_income, "2020-02-07", days=365)]}
+        gaap["EarningsPerShareDiluted"] = {
+            "USD/shares": [flow("2019-12-31", eps, "2020-02-07", days=365)]
+        }
+        return facts
+
+    def test_statements_in_thousands_do_not_outvote_a_right_cover_page(self):
+        # As ConocoPhillips files: every share figure in the statements in thousands
+        facts = self._with_earnings(
+            self._quarterly_counts([188e6, 189e6, 190e6, 191e6]), 380e6, 2.0
+        )
+        for entry in facts["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"][
+            "shares"
+        ]:
+            entry["val"] = 190e3
+
+        count = shares_as_of(facts, date(2020, 12, 31))
+
+        assert (count.shares, count.source) == (191e6, "EntityCommonStockSharesOutstanding")  # type: ignore[union-attr]
+
+    def test_with_every_share_figure_wrong_the_count_is_net_income_over_eps(self):
+        # A shell's 1,000 on the cover, the averages in thousands: nothing usable
+        facts = self._with_earnings(self._quarterly_counts([1000.0] * 4), 380e6, 2.0)
+        for entry in facts["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"][
+            "shares"
+        ]:
+            entry["val"] = 190e3
+
+        count = shares_as_of(facts, date(2020, 12, 31), [(date(2020, 6, 1), 2.0)])
+
+        assert count.shares == 380e6  # type: ignore[union-attr]  # 190 million, split 2-for-1 since
+        assert count.source == "NetIncomeLoss / EarningsPerShareDiluted"  # type: ignore[union-attr]
+
+    def test_a_shell_companys_handful_of_shares_is_no_count(self):
+        # A new holding company before its spin-off: 100 shares, and no annual report yet
+        facts = self._quarterly_counts([100.0, 100.0, 100.0, 250e6])
+        del facts["facts"]["us-gaap"]["WeightedAverageNumberOfDilutedSharesOutstanding"]
+
+        assert shares_as_of(facts, date(2020, 8, 31)) is None
+        assert shares_as_of(facts, date(2020, 11, 30)).shares == 250e6  # type: ignore[union-attr]
+
+    def test_several_share_classes_get_the_count_their_earnings_imply(self):
+        # No share figure in the facts at all: each class reports its own
+        facts = self._with_earnings(company({}), 12e9, 6.0)
+
+        assert shares_as_of(facts, date(2020, 6, 30)).shares == 2e9  # type: ignore[union-attr]
+        assert shares_as_of(facts, date(2020, 1, 31)) is None  # nothing filed yet
+
+    def test_a_cover_count_dated_before_a_split_but_counted_after_it(self):
+        # Dated at the quarter's end, 30 November; counted in January, after the split
+        split = [(date(2019, 12, 24), 2.0)]
+        facts = self._with_earnings(company({}), 380e6, 4.0)  # 95 million shares before the split
+        facts["facts"]["dei"]["EntityCommonStockSharesOutstanding"] = {
+            "shares": [stock("2019-11-30", 190e6, "2020-01-09", form="10-Q")]
+        }
+        # The annual report came after the split, so its EPS is per new share
+        facts["facts"]["us-gaap"]["EarningsPerShareDiluted"]["USD/shares"][0]["val"] = 2.0
+
+        assert shares_as_of(facts, date(2020, 3, 31), split).shares == 190e6  # type: ignore[union-attr]
+
+    def test_revenue_before_interest_and_dividends_is_an_asset_managers_revenue(self):
+        facts = company(
+            {"RevenuesExcludingInterestAndDividends": [flow("2014-12-31", 11.0, "2015-02-27")]}
+        )
+
+        filed = statements_as_of(facts, date(2015, 6, 30))
+
+        assert value(filed, "income_stmt_annual", "Total Revenue") == 11.0
 
     def test_share_count_is_on_the_share_basis_of_the_date(self):
         """A cover-page count is in the shares of its own date; a statement figure, of its filing."""
@@ -603,6 +742,62 @@ class TestFactsStore:
             assert json.load(f)["entity"] == "Test Corp"
         filed = statements_as_of(first, date(2020, 12, 31))
         assert value(filed, "income_stmt_annual", "Total Revenue") == 100.0
+
+    def test_filings_under_an_earlier_sec_number_are_the_companys_own(
+        self, default_config, tmp_path, monkeypatch
+    ):
+        # Reorganised under a new holding company in 2021: a new number from then on
+        def served(cik: int, entries: list[dict]) -> dict:
+            units = {"USD": entries}
+            return {
+                "cik": cik,
+                "entityName": f"Co {cik}",
+                "facts": {"us-gaap": {"Revenues": {"units": units}}},
+            }
+
+        old = served(
+            1, [flow("2019-12-31", 100.0, "2020-02-15"), flow("2020-12-31", 110.0, "2021-02-15")]
+        )
+        new = served(
+            2,
+            [
+                flow("2020-12-31", 108.0, "2022-02-15"),  # last year, restated by the successor
+                flow("2021-12-31", 120.0, "2022-02-15"),
+            ],
+        )
+        monkeypatch.setattr("src.edgar.facts.PREDECESSOR_CIKS", {2: (1,)})
+        sec = FakeSec({"NEW": 2}, {1: old, 2: new})
+        store = FactsStore(tmp_path, client=sec)  # type: ignore[arg-type]
+
+        facts = store.company_facts("NEW")
+
+        assert facts is not None and facts["cik"] == 2 and facts["predecessor_ciks"] == [1]
+        before = statements_as_of(facts, date(2021, 6, 30))
+        after = statements_as_of(facts, date(2022, 6, 30))
+        assert before.fiscal_year_ends == [date(2020, 12, 31), date(2019, 12, 31)]
+        assert value(before, "income_stmt_annual", "Total Revenue") == 110.0
+        assert after.fiscal_year_ends[0] == date(2021, 12, 31) and len(after.fiscal_year_ends) == 3
+        assert value(after, "income_stmt_annual", "Total Revenue", 1) == 108.0
+        assert store.facts_path(1).is_file() and store.facts_path(2).is_file()
+        # Each number's cache file holds its own filings only
+        with gzip.open(store.facts_path(2), "rt", encoding="utf-8") as f:
+            assert len(json.load(f)["facts"]["us-gaap"]["Revenues"]["USD"]) == 2
+
+    def test_a_predecessor_the_sec_no_longer_serves_is_left_out(
+        self, default_config, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("src.edgar.facts.PREDECESSOR_CIKS", {320193: (1,)})
+        sec = FakeSec({"TEST": 320193}, {320193: raw_facts()})
+
+        facts = FactsStore(tmp_path, client=sec).company_facts("TEST")  # type: ignore[arg-type]
+
+        assert facts is not None and "predecessor_ciks" not in facts
+        assert (
+            value(
+                statements_as_of(facts, date(2020, 12, 31)), "income_stmt_annual", "Total Revenue"
+            )
+            == 100.0
+        )
 
     def test_unknown_ticker_asks_for_no_facts(self, default_config, tmp_path):
         sec = FakeSec({"TEST": 320193}, {})

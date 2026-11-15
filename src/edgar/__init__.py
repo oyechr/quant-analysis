@@ -6,7 +6,7 @@ the 13F source, which imports this package's client.)
 """
 
 from .client import SecClient
-from .facts import ANNUAL_FORMS, FactsStore, slim_facts
+from .facts import ANNUAL_FORMS, PREDECESSOR_CIKS, FactsStore, merge_facts, slim_facts
 from .statements import (
     FiledStatements,
     ShareCount,
@@ -18,10 +18,12 @@ from .statements import (
 
 __all__ = [
     "ANNUAL_FORMS",
+    "PREDECESSOR_CIKS",
     "FactsStore",
     "FiledStatements",
     "SecClient",
     "ShareCount",
+    "merge_facts",
     "shares_as_of",
     "slim_facts",
     "split_events",
