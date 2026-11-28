@@ -9,7 +9,7 @@ A command-line companion for stock picking with free Yahoo Finance data. It help
 
 Everything is rule-based and explained in the output. It's built for a Norwegian investor (NOK base currency, Oslo listings, Nordnet's ASK and AF accounts), but works for any market Yahoo covers.
 
-> These are rule-based suggestions from free data, not advice. The Buy/Hold/Sell bands are rules of thumb: the backtest found no edge in the price-based part of the score, and the fundamental part is being tested on SEC filings as they were (see [`quant backtest`](#quant-backtest)).
+> These are rule-based suggestions from free data, not advice. The Buy/Hold/Sell bands are rules of thumb: the backtest found no edge in the price-based part of the score, and a 14-year test on SEC filings as they were found none in the fundamental part either (see [`quant backtest`](#quant-backtest)). Read a score as a summary of a company's quality, price and risk, not as a forecast of its return.
 
 ## Quick start
 
@@ -445,6 +445,14 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 - **Output:** a verdict, the decision table, a curve check (each sub-score next to its raw measure, with the share of observations on a flat part of the curve), the red flags, coverage per year (members, with prices, with filings, missing), and the market cap check.
 - **Limits:** US large caps over about 14 years; annual figures only, so a signal can be 15 months old; today's sectors; former members without prices at Yahoo are missing; PEG, the earnings-beat rate, the DCF, dividend sustainability and Beneish have no free point-in-time input and are not tested.
 - The first run downloads each ticker's whole price history (about 1 MB each) and its SEC facts.
+
+**Findings (S&P 500 as it was, November 2012 to October 2026, 598 companies):**
+- **Nothing predicted returns.** All 35 tested rows came out "not confirmed": every rank IC within sector against the next month's return is within 0.01 of zero. That covers each fundamental and valuation measure, both dimension scores, the screen's factor composite, momentum, low volatility, the technical and risk scores, and the composite of all four.
+- **Nothing was contradicted either.** The test can see an IC of about 0.02 to 0.04, which is more than these measures are known to deliver in large caps, so it rules out a large edge and not a small one.
+- **The Buy/Hold/Sell bands don't order returns:** over 12 months the Buy band trailed the benchmark by 3.1% and the Sell band beat it by 0.4%.
+- **Red flags** were not followed by measurably worse returns, in a sample that is missing the companies that failed.
+- **Under the rule:** revenue and earnings growth and the technical score lose their weight; the measures with published support keep theirs, labelled "not confirmed in our sample"; the three candidates are added. The full table is in [docs/DESIGN.md](docs/DESIGN.md).
+- **What it doesn't cover:** Oslo and other small-cap markets, where there is no free point-in-time data yet (the snapshot archive is collecting it).
 
 #### `quant statements`
 

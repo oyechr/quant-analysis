@@ -111,6 +111,78 @@ Each note is the current state, not the story of how it got there. The phase-by-
   - Gross profit exists for about 60 of 100 companies. The rest report no cost of revenue (banks, and companies such as Disney, McDonald's, Oracle, RTX and the telecoms, which tag only total costs and expenses), so gross margin and gross profit over assets are tested on the companies that report one. Yahoo shows a gross profit for these of its own making.
   - The accruals sub-score is a step function with four values, so all of its observations are on a flat part; the raw accrual ratio is what the rule judges.
 
+### The result (15 November 2026)
+
+`quant backtest sp500 --fundamentals --years 14 --price-scores`: 2012-11 to 2026-10, 598 tickers with data out of 781 members over the period, 73,929 ticker-months, benchmark ^SP500TR. Rank IC within sector, mean over months, with the 95% interval; `*` would mark an interval that excludes zero. Every row is "not confirmed".
+
+| Measure | IC, 1 month | 1st half | 2nd half | IC, 12 months | Tickers | Under the rule |
+|---------|-------------|----------|----------|---------------|---------|----------------|
+| **Quality (raw measures)** | | | | | | |
+| Piotroski F-Score | +0.005 [-0.006, +0.016] | +0.002 | +0.009 | +0.006 [-0.015, +0.027] | 437 | keeps its weight (not confirmed in our sample) |
+| Altman Z (Z'' outside manufacturing) | -0.005 [-0.022, +0.011] | -0.011 | +0.000 | -0.009 [-0.047, +0.030] | 308 | keeps its weight (not confirmed in our sample) |
+| Gross margin | -0.003 [-0.019, +0.013] | -0.008 | +0.001 | -0.010 [-0.047, +0.027] | 261 | keeps its weight (not confirmed in our sample) |
+| Operating margin | -0.008 [-0.023, +0.006] | -0.018 | +0.002 | -0.017 [-0.051, +0.018] | 323 | keeps its weight (not confirmed in our sample) |
+| Return on equity | +0.004 [-0.010, +0.018] | +0.007 | +0.001 | +0.020 [-0.018, +0.058] | 396 | keeps its weight (not confirmed in our sample) |
+| Revenue growth, 1 year | +0.004 [-0.011, +0.019] | -0.001 | +0.009 | +0.022 [-0.020, +0.063] | 417 | weight zero (no published support) |
+| Revenue growth, 3-year CAGR | -0.000 [-0.016, +0.015] | -0.002 | +0.001 | +0.003 [-0.040, +0.046] | 410 | weight zero (no published support) |
+| Earnings growth, 1 year | -0.000 [-0.013, +0.012] | -0.009 | +0.009 | -0.005 [-0.028, +0.019] | 437 | weight zero (no published support) |
+| Earnings growth, 3-year CAGR | +0.000 [-0.012, +0.013] | +0.009 | -0.009 | +0.008 [-0.023, +0.039] | 381 | weight zero (no published support) |
+| Accruals (low) | +0.005 [-0.006, +0.015] | +0.008 | +0.001 | +0.007 [-0.016, +0.030] | 374 | keeps its weight (not confirmed in our sample) |
+| **Value (raw measures)** | | | | | | |
+| Earnings yield (E/P) | +0.005 [-0.013, +0.023] | +0.001 | +0.009 | +0.007 [-0.043, +0.056] | 426 | keeps its weight (not confirmed in our sample) |
+| FCF yield | +0.005 [-0.014, +0.024] | +0.009 | -0.000 | +0.004 [-0.034, +0.042] | 332 | keeps its weight (not confirmed in our sample) |
+| Book-to-market | -0.004 [-0.027, +0.019] | -0.009 | +0.001 | -0.033 [-0.098, +0.033] | 405 | keeps its weight (not confirmed in our sample) |
+| **Candidates (not scored today)** | | | | | | |
+| Gross profit / assets | +0.007 [-0.009, +0.023] | +0.007 | +0.007 | +0.028 [-0.028, +0.084] | 264 | added in Phase 9 (not confirmed in our sample) |
+| Net share issuance, 1 year (low) | +0.009 [-0.002, +0.021] | +0.008 | +0.010 | +0.024 [-0.003, +0.052] | 432 | added in Phase 9 (not confirmed in our sample) |
+| Asset growth, 1 year (low) | -0.000 [-0.014, +0.013] | -0.006 | +0.006 | +0.002 [-0.032, +0.037] | 437 | added in Phase 9 (not confirmed in our sample) |
+| **Scorer sub-scores (the measure through its curve)** | | | | | | |
+| Piotroski score | +0.005 [-0.006, +0.016] | +0.002 | +0.009 | +0.006 [-0.015, +0.027] | 437 |  |
+| Altman score | -0.005 [-0.022, +0.011] | -0.011 | +0.000 | -0.009 [-0.047, +0.030] | 308 |  |
+| Revenue growth score | +0.004 [-0.011, +0.019] | -0.001 | +0.009 | +0.022 [-0.019, +0.064] | 417 |  |
+| Earnings growth score | -0.001 [-0.013, +0.012] | -0.010 | +0.009 | -0.006 [-0.029, +0.018] | 437 |  |
+| Profitability (margins) score | -0.007 [-0.023, +0.008] | -0.018 | +0.004 | -0.014 [-0.050, +0.022] | 361 |  |
+| ROE score | +0.004 [-0.010, +0.018] | +0.007 | +0.001 | +0.023 [-0.016, +0.061] | 415 |  |
+| Accruals score | -0.002 [-0.012, +0.007] | +0.003 | -0.007 | -0.006 [-0.027, +0.015] | 374 |  |
+| P/E score | +0.006 [-0.016, +0.029] | +0.002 | +0.010 | +0.001 [-0.062, +0.064] | 400 |  |
+| FCF yield score | +0.005 [-0.014, +0.024] | +0.009 | +0.001 | +0.004 [-0.034, +0.043] | 332 |  |
+| **Dimension scores** | | | | | | |
+| Fundamental dimension | -0.001 [-0.016, +0.014] | -0.009 | +0.007 | +0.001 [-0.036, +0.037] | 437 |  |
+| Valuation dimension (P/E, FCF yield) | +0.005 [-0.016, +0.027] | +0.007 | +0.004 | +0.004 [-0.047, +0.056] | 423 |  |
+| **Screen factor composite** | | | | | | |
+| Factor composite | -0.000 [-0.024, +0.023] | -0.007 | +0.006 | +0.009 [-0.033, +0.051] | 440 |  |
+| Value factor | -0.000 [-0.023, +0.022] | -0.006 | +0.006 | -0.017 [-0.082, +0.049] | 426 |  |
+| Quality factor | -0.006 [-0.018, +0.007] | -0.007 | -0.004 | -0.009 [-0.042, +0.024] | 414 |  |
+| **Price signals** | | | | | | |
+| Momentum 12-1 | +0.003 [-0.024, +0.031] | +0.000 | +0.007 | +0.018 [-0.031, +0.067] | 440 | keeps its weight (not confirmed in our sample) |
+| Low volatility | -0.008 [-0.039, +0.023] | -0.008 | -0.007 | +0.009 [-0.071, +0.089] | 440 | keeps its weight (not confirmed in our sample) |
+| Technical score | -0.001 [-0.021, +0.018] | -0.006 | +0.004 | +0.006 [-0.024, +0.036] | 440 | weight zero (no published support) |
+| Risk score | +0.005 [-0.027, +0.036] | -0.000 | +0.010 | +0.029 [-0.034, +0.092] | 440 | keeps its weight (not confirmed in our sample) |
+| Composite (all four dimensions) | +0.004 [-0.015, +0.022] | -0.006 | +0.013 | +0.015 [-0.019, +0.049] | 437 |  |
+
+| Red flag | Flagged | 12-month return, flagged minus the others |
+|----------|---------|-------------------------------------------|
+| Altman Z in the distress zone | 11.4% | +1.7% [-0.9%, +4.4%] |
+| Negative free cash flow | 6.9% | +1.3% [-3.5%, +6.2%] |
+| Share count dilution | 13.5% | -1.5% [-4.6%, +1.5%] |
+| Dividend not covered | 16.8% | -2.9% [-6.3%, +0.4%] |
+| Weak interest coverage | 7.0% | +1.7% [-2.5%, +5.9%] |
+| Any high-severity flag | 17.9% | +1.9% [-0.6%, +4.3%] |
+| Any flag | 34.9% | -0.6% [-3.2%, +2.0%] |
+
+| Band | Score | Share of rows | 1 month vs benchmark | 12 months vs benchmark |
+|------|-------|---------------|----------------------|------------------------|
+| Buy | 65-80 | 21% | -0.14% [-0.45%, +0.17%] | -3.1% [-5.5%, -0.6%]* |
+| Hold | 50-65 | 67% | -0.13% [-0.36%, +0.11%] | -2.1% [-4.2%, +0.1%] |
+| Sell | 35-50 | 12% | -0.09% [-0.59%, +0.41%] | +0.4% [-4.6%, +5.4%] |
+| Strong Sell | < 35 | 0% | +0.67% [-1.47%, +2.80%] | +1.7% [-16.8%, +20.1%] |
+| All |  | 100% | -0.08% [-0.32%, +0.16%] | -1.5% [-3.8%, +0.8%] |
+
+- **What it can see:** the monthly ICs have a standard deviation of 0.07 (Piotroski, net issuance) to 0.18 (momentum), so over 167 months an IC of about 0.016 to 0.04 is the smallest that would be found four times in five. Smaller premia would look like this table.
+- **Checks on the run:** the monthly IC of beta against the next month's return has a correlation of 0.6 with the market's return that month, as it should when signals and returns are aligned. The market caps add up to 11 trillion dollars in November 2012 and 70 trillion in October 2026. Every ticker is a common stock; Alphabet, Fox and News Corp are in twice through two share classes.
+- **Curves:** share of observations on a flat part: altman score 11%; earnings growth score 23%; profitability (margins) score 37%; accruals score 100%. No sub-score's IC differs from its raw measure's by more than 0.007.
+- **Coverage:** 363 of 504 members with prices in 2012, 459 of 526 in 2019, 513 of 522 in 2026. Of the 781 tickers, 150 have no prices at Yahoo and 18 no SEC filings under the ticker. Market cap check: 594 within 15%, 13 outside, 6 without a share count.
+
 ## Discover (13F)
 
 - Eight filers' 13F-HR filings from SEC EDGAR. A quarter is its newest complete filing plus later "new holdings" amendments; the two latest quarters are compared. Rows are summed per CUSIP; options and bonds are dropped; a sold position counts as a sell, never as a holding.
