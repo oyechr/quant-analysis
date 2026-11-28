@@ -11,7 +11,10 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
-$quant = "venv\Scripts\quant.exe"
+# python -m, not the venv's quant.exe launcher: Windows application control
+# (Smart App Control / Device Guard) blocked the unsigned launcher on
+# 2026-11-27, while python.exe is signed
+$quant = "venv\Scripts\python.exe -m src.cli"
 $log = "data\_changes\changes.log"
 $maxLogBytes = 1MB
 $keepLines = 5000

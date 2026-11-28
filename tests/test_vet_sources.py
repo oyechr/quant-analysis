@@ -613,7 +613,11 @@ def test_pead_wording():
         }
     }
     text = render_text(data)
-    assert "Post-earnings drift: slightly negative (SUE -0.25, 1 miss in a row)" in text
+    assert "Earnings surprise: slightly negative (SUE -0.25, 1 miss in a row)" in text
+    assert "drift" not in text.lower()  # the surprise is described, not a drift forecast
 
     data["signals"]["pead"].update(streak=14, streak_direction="beat", signal="buy")
     assert "positive (SUE -0.25, 14 beats in a row)" in render_text(data)
+
+    data["signals"]["pead"]["post_earnings_return_pct"] = -17.8
+    assert "14 beats in a row; price -17.8% since the report)" in render_text(data)

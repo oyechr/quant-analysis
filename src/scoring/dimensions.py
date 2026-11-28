@@ -1369,8 +1369,8 @@ class ValuationScorer:
         undervalued, fair = self.params.peg_undervalued, self.params.peg_fair
         score = _piecewise(peg, [(undervalued, 85.0), (fair, 50.0), (fair + 4.0, 10.0)])
         if peg <= undervalued:
-            label = "Undervalued for growth"
-            strengths.append(f"PEG {peg:.2f}  -  undervalued relative to growth rate")
+            label = "Low for growth"
+            strengths.append(f"PEG {peg:.2f}  -  low relative to the growth rate")
         elif peg <= fair:
             label = "Fair"
         else:
@@ -1491,15 +1491,22 @@ class ValuationScorer:
 
         score = sum(scores) / len(scores)
 
+        # Name both parts: the score averages them, so a high cash-flow score
+        # can carry a mediocre beat rate (and the other way round)
+        parts = []
+        if quality_score is not None:
+            parts.append(f"cash-flow quality {quality_score:.0f}/100")
+        if beat_rate is not None:
+            parts.append(f"beat rate {beat_rate:.0f}%")
+        detail = ", ".join(parts)
         if score >= 70:
             label = "High quality"
-            beats = f", beat rate {beat_rate:.0f}%" if beat_rate is not None else ""
-            strengths.append(f"High earnings quality{beats}")
+            strengths.append(f"High earnings quality  -  {detail}")
         elif score >= 45:
             label = "Moderate quality"
         else:
             label = "Low quality"
-            concerns.append("Low earnings quality  -  cash flow doesn't support reported earnings")
+            concerns.append(f"Low earnings quality  -  {detail}")
 
         return SubScore(
             name="Earnings Quality",

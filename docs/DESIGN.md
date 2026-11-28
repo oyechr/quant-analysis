@@ -85,7 +85,7 @@ Each note is the current state, not the story of how it got there. The phase-by-
 - **Watchlist:** `watchlist.toml`, one table per ticker (thesis, added, target, stop). Gitignored.
 - **Score history:** `data/_history/scores.csv`, one row per date, ticker and preset; written by every command that scores. No row without both a score and a price.
 - **`quant changes`:** rescoring against the latest row from an earlier day: band changes, a score move of 3 or more, a dimension move of 5 or more, new or cleared red flags, price against target and stop, earnings within 14 days. Without tickers it covers the watchlist, the holdings and the open journal theses.
-- **Daily task:** `scripts/daily.ps1` on weekdays at 07:30 (`changes --save --notify`, then `snapshot`), with a Windows toast only when something is new.
+- **Daily task:** `scripts/daily.ps1` on weekdays at 07:30 (`changes --save --notify`, then `snapshot`), with a Windows toast only when something is new. It runs `venv\Scripts\python.exe -m src.cli`, not the venv's `quant.exe`: Windows application control blocked that unsigned launcher on 2026-11-27, while `python.exe` is signed.
 - **Journal:** `portfolio/journal.toml`, one `[[decision]]` per buy, add, trim or sell, with the score, band and red flags at the time. A thesis is *broken* below its stop, under its minimum score, or on a Weak or Poor band or high flag that wasn't there at the decision; *check* at its target or review date, or after a 10-point score drop. `journal lookback` compares each decision with its home benchmark.
 
 ## Backtest (price-only)

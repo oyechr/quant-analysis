@@ -31,7 +31,7 @@ Ladder = Sequence[tuple[float, str]]
 # value exceeds; `_below` the first whose threshold it is under.
 DIMENSION_NOTES: Ladder = ((70, "Strong"), (50, "Adequate"), (30, "Weak"))  # inclusive
 PE_NOTES: Ladder = ((15, "cheap relative to earnings"), (25, "fairly priced"), (50, "expensive"))
-PEG_NOTES: Ladder = ((1, "undervalued relative to growth"), (2, "fairly valued"))
+PEG_NOTES: Ladder = ((1, "low relative to growth"), (2, "in line with growth"))
 ROE_NOTES: Ladder = ((20, "excellent"), (10, "good"), (0, "fair"))  # percent
 DEBT_EQUITY_NOTES: Ladder = ((0.5, "conservative"), (1.5, "moderate"), (3, "elevated"))  # ratio
 CURRENT_RATIO_NOTES: Ladder = ((2, "strong short-term liquidity"), (1, "adequate"))

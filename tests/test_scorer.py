@@ -632,12 +632,21 @@ class TestValuationScorer:
         assert isinstance(result, DimensionResult)
         assert result.dimension == "Valuation"
 
-    def test_earnings_quality_strength_states_beat_rate(self):
+    def test_earnings_quality_strength_names_both_parts(self):
+        # 90 and 55 (a 50% beat rate) average to "high": the note says which part carried it
         result = ValuationScorer().score(
             self._make_val_data(earnings_quality=90.0, beat_rate=50.0), self._make_ticker_info()
         )
-        assert "High earnings quality, beat rate 50%" in result.strengths
+        assert (
+            "High earnings quality  -  cash-flow quality 90/100, beat rate 50%" in result.strengths
+        )
         assert not any("consistent beats" in s for s in result.strengths)
+
+    def test_low_earnings_quality_names_its_parts(self):
+        result = ValuationScorer().score(
+            self._make_val_data(earnings_quality=20.0, beat_rate=30.0), self._make_ticker_info()
+        )
+        assert "Low earnings quality  -  cash-flow quality 20/100, beat rate 30%" in result.concerns
 
     def test_financials_skip_cash_flow_measures(self):
         """Banks/insurers: no FCF DCF; earnings quality from beat rate only."""

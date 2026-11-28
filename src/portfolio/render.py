@@ -225,8 +225,8 @@ def _details_section(data: dict[str, Any]) -> Section:
     for h in flagged:
         accounts = ", ".join(h.get("accounts") or [])
         blocks.append(
-            f"{h['action'].upper()} {h['ticker']}  {h.get('name') or ''}"
-            + (f"  [{accounts}]" if accounts else "")
+            f"{h['action'].upper()}{'*' if h.get('from_score') else ''} {h['ticker']}  "
+            f"{h.get('name') or ''}" + (f"  [{accounts}]" if accounts else "")
         )
         for reason in h.get("reasons") or []:
             blocks.append(f"  - {reason}")

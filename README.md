@@ -175,7 +175,7 @@ The sections that follow:
   - **Choosing peers:** your `--peers`; otherwise Yahoo's industry list, topped up from its sector list. Only companies within 0.1x-10x of the ticker's market cap are kept, and other listings of the same company are dropped.
   - **Home-market peers:** Yahoo's lists are mostly US companies, so use `--peers` for those.
   - **P/E against peers:** with 4 or more peers that have a P/E, the P/E is judged against their median, so `vet`'s score can differ slightly from `report`'s.
-- **Signals:** post-earnings drift, and relative strength against the home index.
+- **Signals:** the last earnings surprise (SUE, the beat or miss against estimates, with the price move since the report), and relative strength against the home index. Both describe what happened; the drift that studies find after large surprises is not tested here.
 - **Fund activity:** which tracked funds hold the ticker and what they did last quarter. This needs the cache from `quant discover`.
 - **What would change the verdict:**
   - analyst targets and a fair value range (DCF, Monte Carlo, DDM);

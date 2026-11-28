@@ -315,12 +315,12 @@ def _signals_section(data: dict[str, Any]) -> Section:
         )
         streak_text = f", {streak} {noun} in a row" if streak else ""
         drift = pead.get("post_earnings_return_pct")
-        drift_text = f", {_pct(drift)} since report" if drift is not None else ""
+        drift_text = f"; price {_pct(drift)} since the report" if drift is not None else ""
+        # The label is the surprise, not the drift: a beat can be followed by a fall
         blocks.append(
-            f"Post-earnings drift: {_PEAD_LABEL.get(pead.get('signal') or '', pead.get('signal'))}"
+            f"Earnings surprise: {_PEAD_LABEL.get(pead.get('signal') or '', pead.get('signal'))}"
             f" (SUE {_num(sue, 2)}{streak_text}{drift_text})"
         )
-        blocks.append(f"  {pead.get('interpretation', '')}")
     return Section("SIGNALS", blocks or ["No signal data"])
 
 

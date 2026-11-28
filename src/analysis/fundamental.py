@@ -1318,7 +1318,9 @@ def calculate_pead_signal(
     Computes Standardized Unexpected Earnings (SUE):
         SUE = (Actual EPS - Estimate EPS) / Std(Surprise)
 
-    A positive SUE > 1.0 is a buy signal; negative SUE < -1.0 is bearish.
+    Published studies find prices drifting after large surprises (SUE above 1
+    or below -1); this tool has not tested that, so the text describes the
+    surprise only.
 
     Args:
         earnings_history: List of dicts with 'quarter', 'epsActual',
@@ -1429,22 +1431,22 @@ def calculate_pead_signal(
     if sue is not None:
         if sue > 2.0:
             signal = "strong_buy"
-            interpretation = "Large positive surprise — strong drift expected"
+            interpretation = "Large positive surprise (SUE above 2)"
         elif sue > 1.0:
             signal = "buy"
-            interpretation = "Meaningful beat — positive drift likely"
+            interpretation = "Meaningful beat (SUE 1 to 2)"
         elif sue > 0:
             signal = "slight_positive"
-            interpretation = "Small beat — mild positive drift possible"
+            interpretation = "Small beat (SUE 0 to 1)"
         elif sue > -1.0:
             signal = "slight_negative"
-            interpretation = "Small miss — mild negative drift possible"
+            interpretation = "Small miss (SUE 0 to -1)"
         elif sue > -2.0:
             signal = "sell"
-            interpretation = "Meaningful miss — negative drift likely"
+            interpretation = "Meaningful miss (SUE -1 to -2)"
         else:
             signal = "strong_sell"
-            interpretation = "Large negative surprise — strong downward drift expected"
+            interpretation = "Large negative surprise (SUE below -2)"
     else:
         signal = "neutral"
         interpretation = "Insufficient data for SUE calculation"

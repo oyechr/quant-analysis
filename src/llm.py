@@ -204,8 +204,9 @@ def build_brief_context(
             )
         if pead:
             lines.append(
-                f"  Post-earnings drift: {pead.get('signal')} (SUE {_fmt(pead.get('sue'), decimals=2)}; "
-                f"{pead.get('interpretation', '')})"
+                f"  Last earnings surprise: {pead.get('interpretation', '')} "
+                f"(SUE {_fmt(pead.get('sue'), decimals=2)}; the drift after surprises is "
+                "untested here)"
             )
         lines.append("")
 
