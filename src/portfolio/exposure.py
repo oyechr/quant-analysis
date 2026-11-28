@@ -185,6 +185,45 @@ def beta(returns: pd.Series, benchmark: pd.Series, min_weeks: int = MIN_WEEKS) -
     return float(both.iloc[:, 0].cov(both.iloc[:, 1])) / variance
 
 
+def closest_holding(
+    closes: pd.Series, returns: pd.DataFrame, min_weeks: int = MIN_WEEKS
+) -> tuple[str, float] | None:
+    """
+    The column of `returns` (weekly, base currency) whose returns correlate
+    most with those of `closes` (daily, base currency), over at least
+    `min_weeks` shared weeks.
+    """
+    weekly = closes.resample("W-FRI").last().pct_change(fill_method=None).rename("_candidate")
+    joined = pd.concat([weekly, returns], axis=1, join="inner")
+    best: tuple[str, float] | None = None
+    for ticker in returns.columns:
+        pair = joined[["_candidate", ticker]].dropna()
+        if len(pair) < min_weeks:
+            continue
+        corr = float(pair["_candidate"].corr(pair[ticker]))
+        if math.isfinite(corr) and (best is None or corr > best[1]):
+            best = (str(ticker), corr)
+    return best
+
+
+def diversification_ratio(weights: pd.Series, cov: pd.DataFrame) -> float | None:
+    """
+    Σ w_i σ_i / σ_p over the holdings in `cov` (Choueifaty and Coignard, 2008):
+    1 when everything moves as one, higher the more the holdings offset. Unlike
+    an effective number of risk positions, it doesn't rise when one bet is
+    split over two tickers that move together.
+    """
+    w = weights.reindex(cov.columns).fillna(0.0)
+    if not w.sum() > 0:
+        return None
+    w = w / w.sum()
+    sigma = np.sqrt(np.diag(cov.to_numpy()))
+    variance = float(w.to_numpy() @ cov.to_numpy() @ w.to_numpy())
+    if not variance > 0:
+        return None
+    return float(w.to_numpy() @ sigma) / math.sqrt(variance)
+
+
 def effective_number(shares: list[float]) -> float | None:
     """1 / Σs² of shares normalized to sum to 1 (N for N equal shares)."""
     total = sum(shares)

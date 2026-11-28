@@ -63,10 +63,10 @@ def backtest(
     returns over the next --horizons months.
 
     Without --fundamentals, the price signals: the technical and risk
-    dimensions, the composite of the two (with the preset's Buy/Hold/Sell
-    bands), 12-1 momentum, and low volatility, against each ticker's home
-    benchmark. Reports the rank IC, the top-minus-bottom quintile spread, the
-    hit rate, and the returns per signal band, with 95% intervals. Yahoo's
+    dimensions, the composite of the two (with the preset's score bands,
+    Strong to Poor), 12-1 momentum, and low volatility, against each ticker's
+    home benchmark. Reports the rank IC, the top-minus-bottom quintile spread,
+    the hit rate, and the returns per band, with 95% intervals. Yahoo's
     statements are restated and undated, so they can't be tested this way.
 
     With --fundamentals, the measures the fundamental and valuation

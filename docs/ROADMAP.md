@@ -6,15 +6,17 @@ This file is the handoff between sessions and looks ahead: read "Next" first, an
 
 ## Next (updated 2026-11-28)
 
-1. **Commit** the Phase 8 outcomes (README, DESIGN.md, this file). That closes Phase 8.
-2. **Phase 9a: say what the score is.** Small, and first because it is about what the output claims.
-3. **Phase 14: portfolio fit in `vet`.** What buying a candidate does to the portfolio, as arithmetic instead of a forecast.
-4. **Phase 10: turnover.** Fewer, cheaper trades.
-5. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it moves ahead of 3 and 4 then, since it decides how much stock picking the portfolio should have.
-6. **Phase 15: tax-loss harvesting in AF.** After Phase 10, because it needs the trading costs.
-7. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-8. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
-9. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
+1. **Commit** the Phase 8 outcomes (README, DESIGN.md, this file), which closes Phase 8; then Phases 9a and 14 after the user's live check:
+   - `quant vet AAPL --brief`: the verdict ends with "Triage, not a forecast", and a `Fit:` line follows.
+   - `quant vet AKRBP.OL`: PORTFOLIO FIT should say it moves with an oil holding (a `!!` line at 0.80 or more). Then a ticker in a sector you don't own: the diversification ratio should rise.
+   - `quant review`: Review and Trim first, Exit* and Add* starred, the footnote under the table.
+   - `quant changes`: the first run after the rename shows no band changes from the old names alone.
+2. **Phase 10: turnover.** Fewer, cheaper trades.
+3. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it moves ahead of Phase 10 then, since it decides how much stock picking the portfolio should have.
+4. **Phase 15: tax-loss harvesting in AF.** After Phase 10, because it needs the trading costs.
+5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
+6. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
+7. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -27,9 +29,9 @@ Phase numbers are names, not the order; the order is in "Next".
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
 | S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); the first month is captured |
 | 8 | Evidence: point-in-time fundamentals backtest on US data | Built and run 2026-11-15: nothing confirmed, nothing contradicted |
-| 9a | Say what the score is: wording, no forecast claims | Next |
-| 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Outline |
-| 10 | Turnover: signal hysteresis, trading costs in `rebalance` | Outline |
+| 9a | Say what the score is: descriptive bands, score-driven actions marked, broken theses in `review` | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
+| 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
+| 10 | Turnover: band hysteresis, trading costs in `rebalance` | Next |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
 | 15 | Tax-loss harvesting in AF | Outline; after Phase 10 |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
@@ -47,7 +49,7 @@ Rewritten 2026-11-15, when the Phase 8 results were in. This is the reasoning be
 **What does not depend on predicting returns,** and is where the tool can earn its keep:
 
 - **Risk and sizing.** Concentration, the correlation between holdings, currency and country exposure, and the equal-risk targets are arithmetic on what is owned. Volatility and correlation are far more stable than returns.
-- **Costs and behaviour.** Private investors lose mainly by trading too often (commission, and about 0.25% per currency exchange at Nordnet; check the current price list), selling winners and keeping losers, and acting on a score that moved by noise. Rules decided beforehand work against that: the decision journal, a buffer before a signal flips, costs counted in every proposed trade.
+- **Costs and behaviour.** Private investors lose mainly by trading too often (commission, and about 0.25% per currency exchange at Nordnet; check the current price list), selling winners and keeping losers, and acting on a score that moved by noise. Rules decided beforehand work against that: the decision journal, a buffer before a band flips, costs counted in every proposed trade.
 - **Knowing what you own.** `vet` puts dilution, debt, cash flow, dividend cover and peers in front of you before a purchase. That is due diligence, not a forecast. The red flags were not shown to predict worse returns in Phase 8, in a sample that is missing the companies that failed.
 - **An honest comparison with an index fund.** Nothing computes it today, and it decides how much of the portfolio stock picking should have.
 - **Fit and tax.** Whether a candidate adds risk the portfolio already has (Phase 14), and realising losses in AF for the deduction (Phase 15). Both are arithmetic on what is owned.
@@ -107,34 +109,12 @@ Final run on 15 November 2026: `quant backtest sp500 --fundamentals --years 14 -
 | No action attached (state only) | Fundamental dimension (-0.001), Valuation dimension (P/E, FCF yield) (+0.005), Factor composite (-0.000), Value factor (-0.000), Quality factor (-0.006), Composite (all four dimensions) (+0.004) |
 | Red flags | All 7 keep their role: none of the flagged groups did significantly better over 12 months (differences from -2.9% to +1.9%, every interval spanning zero) |
 
-- **The composite does not order returns.** Over 12 months against the benchmark: Buy -3.1% [-5.5%, -0.6%]*, Hold -2.1% [-4.2%, +0.1%], Sell +0.4% [-4.6%, +5.4%]; all rows -1.5% [-3.8%, +0.8%]. Useful bands would rise from Sell to Buy. (The average row trails the benchmark, most likely because rows count equally while the index was carried by its largest members.)
-- **The fundamental and valuation dimensions are not contradicted,** so the rule's last clause (the composite stops driving actions) does not apply by the letter. Phase 9a goes further than the rule requires, on the grounds given in "What the tool is for".
+- **The composite does not order returns.** Over 12 months against the benchmark: Buy (now Sound) -3.1% [-5.5%, -0.6%]*, Hold (now Mixed) -2.1% [-4.2%, +0.1%], Sell (now Weak) +0.4% [-4.6%, +5.4%]; all rows -1.5% [-3.8%, +0.8%]. Useful bands would rise from Weak to Sound. (The average row trails the benchmark, most likely because rows count equally while the index was carried by its largest members.)
+- **The fundamental and valuation dimensions are not contradicted,** so the rule's last clause (the composite stops driving actions) does not apply by the letter. Phase 9a went further than the rule requires, on the grounds given in "What the tool is for".
 - **Coverage:** 363 of 504 members had prices in 2012, 513 of 522 in 2026: the former members Yahoo has dropped are missing, mostly from the early years.
 - **Rerun** in November 2027 with a year more of data; a row that changes state then is news.
 
 **To close the phase:** the outcomes above recorded from the final run, and the table's consequences listed under Phase 9b.
-
-## Phase 9a: Say what the score is
-
-The composite is shown today as a Buy/Hold/Sell signal, and `review` and `rebalance` turn it into Exit, Trim and Add. Phase 8 gives no ground for reading it as a forecast.
-
-- **Wording.** In `score`, `vet`, `review`, `changes`, the reports and the README: the composite is a summary of quality, price and risk as the scorer defines them. Where a band name is shown, say once what it is not. Decide with the user whether the bands keep their Buy/Sell names or get descriptive ones (for example Strong, Sound, Mixed, Weak).
-- **Actions.** `review` leads with what does not rest on the score: red flags, overweight against the equal-risk target, and a broken journal thesis. A score-driven Exit or Add is labelled as the scorer's opinion, and is the part Phase 10's buffer applies to.
-- **Chat context:** the same statement, so the model doesn't present the score as a prediction.
-- Done when no output claims or implies that a higher score means a higher expected return.
-
-## Phase 14: Portfolio fit in `vet`
-
-Added 2026-11-28. `vet` judges a ticker on its own; whether it belongs in *this* portfolio is arithmetic on what is owned, and doesn't depend on predicting returns. `rebalance` already checks a candidate against the holdings (`_moves_with`) and shows before and after (`_after_trades`), but only inside a rebalance, and not when a ticker is first looked at.
-
-- **When:** `vet TICKER` adds a FIT section when `portfolio/portfolio.csv` exists; `--no-fit` skips it, `--amount N` (base currency) sets the size. The default size is the median target weight, as `rebalance` uses for new names.
-- **What it shows, before and after the purchase:** portfolio volatility, beta against OSEBX and ACWI, the effective number of positions by risk, the candidate's own share of the risk, and the sector, country and currency mix where it changes.
-- **Overlap:** the holding it moves with most (weekly correlation in NOK), and a plain warning at 0.80 or more, the threshold `review` uses for Trim.
-- **Account:** "ASK or AF" or "AF only (not EEA)", the same check as `rebalance` (`buy_account`).
-- **Reuse, not a second engine:** the numbers come from `exposure.measure_exposure` on the holdings plus the candidate, with the code `rebalance` uses for its after-picture. A candidate with less than 78 weeks of history gets the mix and account lines and a note that its risk can't be measured yet.
-- **Verdict:** the fit is information next to the verdict, not part of it. One line in `--brief`.
-- **Privacy:** the FIT section names holdings, so `vet --save` files stay in the gitignored ticker folders, and tests use the fake portfolio only.
-- **Done when** `vet` on a candidate that duplicates a holding says so, and one in an empty sector or currency shows the drop in risk concentration; tests on `fake_market`, then the user's live `vet` on one candidate of each kind.
 
 ## Phase 11: Measure yourself
 
@@ -148,7 +128,7 @@ Whether the portfolio beats simply holding an index fund is the most direct evid
 
 ## Phase 10: Turnover
 
-- **Hysteresis.** In the score history from 22 October to 14 November 2026, 22 of 200 ticker-days changed signal and 4 tickers changed twice or more, while the median daily score move was 0.7 points. An Exit triggers when a score crosses 50, so a holding near the line alternates between Exit and Hold. Give each band edge a buffer: for example a holding becomes Exit below 45 and returns to Hold only above 50; a candidate becomes Look deeper at 65 and falls back below 60. This needs the previous signal, which the score history has. `changes` then reports fewer, more meaningful flips.
+- **Hysteresis.** In the score history from 22 October to 14 November 2026, 22 of 200 ticker-days changed band and 4 tickers changed twice or more, while the median daily score move was 0.7 points. An Exit triggers when a score crosses 50, so a holding near the line alternates between Exit and Hold. Give each band edge a buffer: for example a holding becomes Exit below 45 and returns to Hold only above 50; a candidate becomes Look deeper at 65 and falls back below 60. This needs the previous signal, which the score history has. `changes` then reports fewer, more meaningful flips.
 - **Trading costs in `rebalance`.** Commission (Nordnet's minimum per trade) and the currency exchange fee for foreign listings, from `[costs]` in targets.toml. Each proposed trade shows its cost; a trade whose cost is more than a set share of its size is dropped, like `min_trade` today. The summary line shows the total.
 - **No-trade band.** Trim and Add only when the weight is outside a band around the target (the overweight rule already has one; make it symmetric and state it once).
 

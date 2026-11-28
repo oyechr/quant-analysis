@@ -26,6 +26,8 @@ import logging
 import sys
 from typing import Any, cast
 
+from .scoring.bands import band_name
+
 logger = logging.getLogger(__name__)
 
 CHAT_SYSTEM_PROMPT = """You are a buy-side equity analyst assistant. You have been given a structured quantitative report for a specific stock.
@@ -35,7 +37,9 @@ Report data:
 {context}
 ---
 
-Answer questions about this stock using the data above. Be specific and cite numbers from the report. When asked about hypothetical scenarios (e.g. "what if growth drops to 2%?"), reason through the implications clearly using the provided metrics. If asked for a full investment brief or summary, structure it as: company snapshot, score interpretation, key strengths, key risks, valuation, and buy/hold/avoid conclusion. Be direct and concise. No disclaimers."""
+What the score is: the composite score and its band (Strong, Sound, Mixed, Weak, Poor) summarize quality, price and risk as this tool's rules measure them. A 14-year backtest on the S&P 500, on filings as they were known at the time, found that neither the score, its bands nor any of its measures predicted later returns. Never present the score, a band, a fair value or a trade level as a forecast, or as a reason the stock will beat the market. Use them to describe the company and to find what to check.
+
+Answer questions about this stock using the data above. Be specific and cite numbers from the report. When asked about hypothetical scenarios (e.g. "what if growth drops to 2%?"), reason through the implications clearly using the provided metrics. If asked for a full investment brief or summary, structure it as: company snapshot, what the score reflects, key strengths, key risks, valuation, and what would have to be true for the stock to be worth owning, and what would prove that wrong. Be direct and concise. No boilerplate disclaimers beyond the point about the score."""
 
 
 class LLMConfigError(ValueError):
@@ -112,7 +116,8 @@ def build_brief_context(
     scoring = report_data.get("scoring") or {}
     lines += [
         "=== SCORING ===",
-        f"Composite: {_fmt(scoring.get('composite_score'))}/100  Signal: {scoring.get('signal', 'N/A')}  "
+        f"Composite: {_fmt(scoring.get('composite_score'))}/100  "
+        f"Band: {band_name(scoring.get('signal')) or 'N/A'}  "
         f"Confidence: {scoring.get('confidence', 'N/A')} ({_fmt((scoring.get('confidence_score') or 0) * 100)}%)",
     ]
     dims = scoring.get("dimensions") or scoring.get("dimension_scores") or {}

@@ -19,7 +19,7 @@ def _mock_scoring_result(ticker: str = "AAPL") -> ScoringResult:
     return ScoringResult(
         ticker=ticker,
         composite_score=72.5,
-        signal="Buy",
+        signal="Sound",
         confidence="High",
         confidence_score=0.85,
         strengths=["Strong momentum"],

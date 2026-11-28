@@ -4,6 +4,7 @@ Portfolio: the holdings you own, imported from Nordnet's holdings export, and
 `quant rebalance` (trade proposals).
 """
 
+from .fit import Fit, portfolio_fit
 from .nordnet import (
     PORTFOLIO_COLUMNS,
     account_from_filename,
@@ -31,6 +32,7 @@ from .targets import Limits, TargetSettings, load_targets, target_weights
 
 __all__ = [
     "PORTFOLIO_COLUMNS",
+    "Fit",
     "Holding",
     "HoldingReview",
     "Limits",
@@ -44,6 +46,7 @@ __all__ = [
     "load_portfolio",
     "load_targets",
     "load_ticker_map",
+    "portfolio_fit",
     "propose_trades",
     "read_nordnet_holdings",
     "rebalance_portfolio",

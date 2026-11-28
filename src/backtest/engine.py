@@ -7,8 +7,8 @@ are recorded, raw and relative to the ticker's home benchmark.
 
 Signals tested:
   - composite: the real scorer run on the technical and risk dimensions only
-    (it rescales the weights over the dimensions it has), so its Buy/Hold/Sell
-    bands are the ones `score` and `vet` use
+    (it rescales the weights over the dimensions it has), so its bands
+    (Strong to Poor) are the ones `score` and `vet` use
   - technical, risk: the two dimension scores
   - momentum: 12-minus-1-month return (the screen's factor)
   - low_vol: 1 / annualized volatility (the screen's factor)

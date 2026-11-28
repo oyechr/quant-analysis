@@ -8,6 +8,8 @@ import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .bands import MIXED, POOR, SOUND, STRONG, WEAK
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,22 +35,19 @@ class DimensionWeight:
 @dataclass
 class SignalThresholds:
     """
-    Score thresholds for signal classification.
+    Lower edges of the score bands (see `bands.py`); below `weak` is Poor.
 
-    These are rules of thumb, not calibrated cut-offs. `quant backtest` found
-    no edge in the price-only part of the score (technical + risk): over
-    2021-10 to 2026-09 on sp100 and OBX, the bands' 1-6 month returns against
-    the benchmark did not rise from Sell to Buy, and Buy did worst on sp100.
-    Fundamental and valuation scores, most of the composite's weight, can't
-    be backtested with Yahoo's restated statements. Read a signal as a
-    summary of the score, not a forecast.
+    These are rules of thumb, not calibrated cut-offs. Neither backtest found
+    that the bands order later returns: the price-only one (sp100 and OBX,
+    2021-2026) nor the one on SEC filings as they were (S&P 500, 2012-2026),
+    where the Sound band trailed the benchmark by 3% over 12 months and Weak
+    beat it slightly. A band describes the score, not what the stock will do.
     """
 
-    strong_buy: float = 80.0
-    buy: float = 65.0
-    hold_upper: float = 50.0
-    sell: float = 35.0
-    # Below sell threshold = Strong Sell
+    strong: float = 80.0
+    sound: float = 65.0
+    mixed: float = 50.0
+    weak: float = 35.0
 
 
 @dataclass
@@ -185,25 +184,17 @@ class ScoringConfig:
     valuation: ValuationScoringParams = field(default_factory=ValuationScoringParams)
 
     def get_signal(self, score: float) -> str:
-        """
-        Convert a composite score to a signal label
-
-        Args:
-            score: Composite score (0-100)
-
-        Returns:
-            Signal string: "Strong Buy", "Buy", "Hold", "Sell", or "Strong Sell"
-        """
-        if score >= self.signals.strong_buy:
-            return "Strong Buy"
-        elif score >= self.signals.buy:
-            return "Buy"
-        elif score >= self.signals.hold_upper:
-            return "Hold"
-        elif score >= self.signals.sell:
-            return "Sell"
-        else:
-            return "Strong Sell"
+        """The band of a composite score (0-100): Strong, Sound, Mixed, Weak or Poor."""
+        t = self.signals
+        if score >= t.strong:
+            return STRONG
+        if score >= t.sound:
+            return SOUND
+        if score >= t.mixed:
+            return MIXED
+        if score >= t.weak:
+            return WEAK
+        return POOR
 
     @classmethod
     def load_from_file(cls, path: Path) -> ScoringConfig:

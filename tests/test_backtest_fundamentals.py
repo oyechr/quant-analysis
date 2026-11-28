@@ -429,7 +429,7 @@ class TestSignals:
 
         assert 0 <= row["technical"] <= 100 and 0 <= row["risk"] <= 100
         assert 0 <= row["composite"] <= 100
-        assert row["signal"] in {"Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"}
+        assert row["signal"] in {"Strong", "Sound", "Mixed", "Weak", "Poor"}
 
 
 # ==================== The universe and one company's rows ====================
@@ -972,7 +972,7 @@ class TestRun:
         ):
             assert title in text, title
         # One year of months has no 12-month return to judge the flags on
-        assert "SIGNAL BANDS" not in text and "RED FLAGS" not in text
+        assert "SCORE BANDS" not in text and "RED FLAGS" not in text
         assert "## Decision Table" in render_markdown(data)
 
     def test_members_as_they_were(self, us_market, sec, tmp_path):
@@ -1013,7 +1013,7 @@ class TestRun:
 
         assert result.observations[["technical", "risk", "composite", "signal"]].notna().all().all()
         assert {"technical", "risk", "composite"} <= {r["key"] for r in data["summary"]["measures"]}
-        assert "SIGNAL BANDS" in render_text(data)
+        assert "SCORE BANDS" in render_text(data)
 
     def test_falls_back_to_the_price_index_as_benchmark(self, us_market, sec, tmp_path):
         us_market.failing.add("^SP500TR")

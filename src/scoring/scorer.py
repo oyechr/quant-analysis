@@ -1,15 +1,17 @@
 """
 Composite Stock Scorer
-Combines dimension scores into a single composite score with signal and confidence.
+Combines dimension scores into a single composite score with a band and confidence.
 Designed for dual-purpose use: standalone analysis and LLM-optimized output.
 """
 
 import logging
+import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .bands import BAND_NOTE
 from .config import ScoringConfig
 from .dimensions import (
     DimensionResult,
@@ -40,7 +42,7 @@ class ScoringResult:
 
     ticker: str
     composite_score: float  # 0-100
-    signal: str  # "Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"
+    signal: str  # the band (bands.py): "Strong", "Sound", "Mixed", "Weak" or "Poor"
     confidence: str  # "High", "Medium", "Low"
     confidence_score: float  # 0-1
 
@@ -116,6 +118,8 @@ class ScoringResult:
         lines.append("")
         lines.append(f"  Composite Score:  {self.composite_score:.0f}/100  ({self.signal})")
         lines.append(f"  Confidence:       {self.confidence} ({self.confidence_score:.0%})")
+        lines.append("")
+        lines += [f"  {line}" for line in textwrap.wrap(BAND_NOTE, 56)]
         lines.append("")
         lines.append("-" * 60)
         lines.append("  DIMENSION BREAKDOWN")
@@ -223,6 +227,7 @@ class ScoringResult:
             f"Overall Score: {self.composite_score:.0f}/100 ({self.signal}) "
             f"| Confidence: {self.confidence}"
         )
+        lines.append(BAND_NOTE)
         if dim_parts:
             lines.append(" | ".join(dim_parts))
 
@@ -498,7 +503,7 @@ def format_score_table(results: dict[str, ScoringResult | None], preset: str) ->
         f"  STOCK SCORES  (preset: {preset})",
         "=" * 70,
         "",
-        f"  {'Ticker':<8} {'Score':>6} {'Signal':<12} {'Confidence':<10} {'Tech':>5} "
+        f"  {'Ticker':<8} {'Score':>6} {'Band':<12} {'Confidence':<10} {'Tech':>5} "
         f"{'Fund':>5} {'Risk':>5} {'Val':>5}",
         "  " + "-" * 62,
     ]
@@ -514,5 +519,7 @@ def format_score_table(results: dict[str, ScoringResult | None], preset: str) ->
             f"  {ticker:<8} {result.composite_score:>5.0f}  {result.signal:<12} "
             f"{result.confidence:<10} {tech:>5} {fund:>5} {risk:>5} {val:>5}"
         )
+    lines.append("")
+    lines += [f"  {line}" for line in textwrap.wrap(BAND_NOTE, 66)]
     lines.append("")
     return "\n".join(lines)

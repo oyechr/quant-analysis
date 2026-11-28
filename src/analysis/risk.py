@@ -1071,23 +1071,19 @@ class RiskMetrics:
         # Kelly Criterion (Position Sizing)
         if metrics.get("kelly_criterion"):
             kelly = metrics["kelly_criterion"]
-            md.append("## Position Sizing (Kelly Criterion)")
+            # Imported here: the scoring package imports the analyses
+            from ..scoring.bands import KELLY_NOTE
+
+            md.append("## Kelly Fraction (from past daily returns)")
             md.append("")
-            md.append(
-                "> *The Kelly Criterion calculates the mathematically optimal position size "
-                "based on your historical win rate and payoff ratio. Half-Kelly is the "
-                "practical recommendation (less aggressive).*"
-            )
+            md.append(f"> *{KELLY_NOTE}*")
             md.append("")
             md.append(f"- **Win rate:** {kelly.get('win_rate', 0):.0%} of days are positive")
             md.append(
                 f"- **Payoff ratio:** {kelly.get('payoff_ratio', 0):.2f}x (avg win ÷ avg loss)"
             )
-            md.append(f"- **Full Kelly:** {kelly.get('kelly_pct', 0):.1f}% of portfolio")
-            md.append(
-                f"- **Half-Kelly (recommended):** {kelly.get('half_kelly_pct', 0):.1f}% of portfolio"
-            )
-            md.append(f"- **Assessment:** {kelly.get('description', '')}")
+            md.append(f"- **Full Kelly:** {kelly.get('kelly_pct', 0):.1f}%")
+            md.append(f"- **Half-Kelly:** {kelly.get('half_kelly_pct', 0):.1f}%")
             md.append("")
 
         return md

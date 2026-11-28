@@ -11,9 +11,9 @@ h-month horizon, because monthly samples of 3- and 6-month returns overlap
   Above about 0.03 is typical for a useful equity signal.
 - Quintile spread: mean forward return of the top fifth minus the bottom fifth.
 - Hit rate: the share of months in which the top fifth beat the bottom fifth.
-- Signal bands: mean forward return and the share beating the benchmark for
-  each Buy/Hold/Sell band of the price-only composite. Useful bands rise from
-  Strong Sell to Strong Buy.
+- Score bands: mean forward return and the share beating the benchmark for
+  each band of the composite (Strong to Poor, scoring.bands). Bands that
+  forecast returns would rise from Poor to Strong.
 """
 
 import math
@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..scoring.bands import BANDS, MIXED, POOR, SOUND, STRONG, WEAK, band_name
 from ..scoring.config import SignalThresholds
 from .engine import SIGNALS
 
@@ -30,7 +31,6 @@ MIN_CROSS_SECTION = 10  # tickers needed in a month for an IC or quintiles
 MIN_SECTOR_SIZE = 10  # tickers needed in a sector that month to be ranked within it
 QUANTILES = 5
 Z_95 = 1.96
-BANDS = ("Strong Buy", "Buy", "Hold", "Sell", "Strong Sell")
 
 
 def newey_west_se(values: np.ndarray, lags: int) -> float:
@@ -161,20 +161,25 @@ def band_table(
     thresholds: SignalThresholds | None = None,
     kind: str = "excess",
 ) -> list[dict[str, Any]]:
-    """Forward returns by the composite's signal band, plus every observation as a baseline."""
+    """Forward returns by the composite's band, plus every observation as a baseline."""
     t = thresholds or SignalThresholds()
     ranges = {
-        "Strong Buy": f">= {t.strong_buy:g}",
-        "Buy": f"{t.buy:g}-{t.strong_buy:g}",
-        "Hold": f"{t.hold_upper:g}-{t.buy:g}",
-        "Sell": f"{t.sell:g}-{t.hold_upper:g}",
-        "Strong Sell": f"< {t.sell:g}",
+        STRONG: f">= {t.strong:g}",
+        SOUND: f"{t.sound:g}-{t.strong:g}",
+        MIXED: f"{t.mixed:g}-{t.sound:g}",
+        WEAK: f"{t.weak:g}-{t.mixed:g}",
+        POOR: f"< {t.weak:g}",
         "All": "",
     }
-    scored = obs[obs["signal"].notna()] if "signal" in obs else obs.iloc[0:0]
+    if "signal" in obs:
+        scored = obs[obs["signal"].notna()]
+        # Observations saved before 2026-11 carry the old names (Buy, Hold, ...)
+        bands = scored["signal"].map(band_name)
+    else:
+        scored, bands = obs.iloc[0:0], pd.Series(dtype=object)
     rows: list[dict[str, Any]] = []
     for band in (*BANDS, "All"):
-        members = scored if band == "All" else scored[scored["signal"] == band]
+        members = scored if band == "All" else scored[bands == band]
         row: dict[str, Any] = {
             "band": band,
             "range": ranges[band],

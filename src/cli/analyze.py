@@ -1,6 +1,7 @@
 """Single-ticker and multi-ticker analysis: report, score, vet, compare, watch."""
 
 import time
+from pathlib import Path
 
 import click
 
@@ -17,6 +18,7 @@ from ..comparison import (
     identify_correlation_flags,
 )
 from ..data_fetcher import DataFetcher
+from ..paths import PORTFOLIO
 from ..pipeline import AnalysisOptions
 from ..reporting import ReportGenerator
 from ..scoring import format_score_table
@@ -25,6 +27,7 @@ from ..utils.concurrency import run_concurrently
 from ..utils.files import atomic_write_text, ticker_dir
 from .common import (
     FINITE_FLOAT,
+    NON_NEGATIVE_FLOAT,
     POSITIVE_INT,
     config_option,
     echo_banner,
@@ -117,7 +120,7 @@ def report(
 def score(ctx, tickers, config_name, workers):
     """Score one or more tickers and display a summary table.
 
-    Prints a compact one-row-per-ticker table with composite score, signal,
+    Prints a compact one-row-per-ticker table with composite score, band,
     and dimension breakdown. Use 'report' for a single-ticker deep dive,
     or 'screen' to rank a whole index.
 
@@ -169,13 +172,40 @@ def score(ctx, tickers, config_name, workers):
 @click.option(
     "--save", is_flag=True, help="Also write <output-dir>/<TICKER>/reports/vet.json and vet.md."
 )
+@click.option(
+    "--fit/--no-fit",
+    default=True,
+    show_default=True,
+    help="What buying it does to the portfolio in --portfolio (when the file exists).",
+)
+@click.option(
+    "--amount",
+    type=NON_NEGATIVE_FLOAT,
+    default=None,
+    help="Size of the purchase for the fit, in --base (default: the median holding's value).",
+)
+@click.option(
+    "--portfolio",
+    "portfolio_file",
+    default=PORTFOLIO,
+    show_default=True,
+    type=click.Path(dir_okay=False),
+    help="Portfolio file for the fit (from quant import-portfolio).",
+)
+@click.option("--base", default="NOK", show_default=True, help="Currency of the fit.")
 @click.pass_context
-def vet(ctx, ticker, peers, config_name, brief, as_json, save):
+def vet(ctx, ticker, peers, config_name, brief, as_json, save, fit, amount, portfolio_file, base):
     """One-screen verdict: should TICKER get a deeper look?
 
     Shows the score, red flags, valuation against peers, earnings drift and
     relative strength, 13F fund activity, fair value range, and the price at
-    which the signal would change. Nothing is written unless --save is given.
+    which the score band would change. Nothing is written unless --save is given.
+    The verdict (Look deeper / Watch / Pass) is triage, not a forecast.
+
+    With a portfolio file (portfolio/portfolio.csv), PORTFOLIO FIT shows
+    what buying --amount of it would do: volatility, beta, how spread out the
+    risk is, the holding it moves with most, the sector, country and
+    currency it adds to, and the account it can go in.
 
     Automatic peers come from Yahoo's industry list (its sector list if fewer
     than 4 remain), filtered to 0.1x-10x the ticker's market cap. Yahoo's lists
@@ -188,6 +218,7 @@ def vet(ctx, ticker, peers, config_name, brief, as_json, save):
       quant vet AAPL --peers "MSFT,GOOGL,META"
       quant vet EQNR.OL --peers "AKRBP.OL,VAR.OL"
       quant vet NVDA --config growth --save
+      quant vet NVDA --amount 20000 --no-cache
     """
     from ..vetting import render_markdown, render_text, vet_ticker
 
@@ -218,6 +249,8 @@ def vet(ctx, ticker, peers, config_name, brief, as_json, save):
         output_dir, [history_row(result.report, result.base_scoring, "vet", result.red_flags)]
     )
     data = result.to_dict()
+    if fit and Path(portfolio_file).exists():
+        data["fit"] = _portfolio_fit(ctx, ticker, portfolio_file, base, amount, quiet=as_json)
     if as_json:
         click.echo(to_json(data))
     else:
@@ -229,6 +262,37 @@ def vet(ctx, ticker, peers, config_name, brief, as_json, save):
         atomic_write_text((reports_dir / "vet.json"), to_json(data))
         atomic_write_text((reports_dir / "vet.md"), render_markdown(data))
         click.echo(f"  Saved: {reports_dir / 'vet.json'}, {reports_dir / 'vet.md'}", err=True)
+
+
+def _portfolio_fit(ctx, ticker, portfolio_file, base, amount, quiet) -> dict | None:
+    """The fit as a dict, or None (with a note) when it can't be measured."""
+    from ..portfolio import load_portfolio, portfolio_fit
+
+    try:
+        holdings, _ = load_portfolio(Path(portfolio_file))
+    except (ValueError, OSError) as e:
+        echo_status(f"  ! No portfolio fit: {portfolio_file}: {e}")
+        return None
+    if not holdings:
+        return None
+    if not quiet:
+        echo_status(f"  Measuring the fit with {len(holdings)} holdings...")
+    try:
+        result = portfolio_fit(
+            ticker,
+            holdings,
+            DataFetcher(cache_dir=ctx.obj["output_dir"]),
+            base_currency=base.upper(),
+            amount=amount,
+            use_cache=ctx.obj["use_cache"],
+        )
+    except Exception as e:  # the fit is extra: a failure mustn't cost the vet
+        echo_status(f"  ! No portfolio fit: {e}")
+        return None
+    if result is None:
+        echo_status(f"  ! No portfolio fit: no price for {ticker} or the holdings")
+        return None
+    return result.to_dict()
 
 
 def _parse_weights(ctx, param, value):
@@ -429,7 +493,7 @@ def watch(ctx, tickers, interval, count, config_name):
             click.echo(f"  Refresh: {interval}s | Period: {period} | Preset: {config_name}")
             click.echo("=" * 70)
             click.echo()
-            click.echo(f"  {'Ticker':<8} {'Score':>6} {'Signal':<12} {'Confidence':<10}")
+            click.echo(f"  {'Ticker':<8} {'Score':>6} {'Band':<12} {'Confidence':<10}")
             click.echo("  " + "-" * 40)
 
             for ticker in tickers_list:

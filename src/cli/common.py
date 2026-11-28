@@ -6,10 +6,12 @@ import math
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import click
 
+from ..paths import JOURNAL
 from ..scoring import ScoringConfig
 from ..utils.concurrency import DEFAULT_WORKERS
 
@@ -109,7 +111,7 @@ def stage_progress(labels: dict[str, str]) -> Iterator[Callable[[str, int, int],
 def has_score(report: dict[str, Any], scoring: Any) -> bool:
     """
     A usable score: something was scored and there's a price. An unknown
-    symbol still gets a meaningless 50/100 Hold at 0% confidence.
+    symbol still gets a meaningless 50/100 Mixed at 0% confidence.
     """
     from ..vetting.verdict import current_price
 
@@ -139,6 +141,17 @@ def config_option(help_text: str = "Scoring preset (default, value, growth, inco
         type=click.Choice(PRESETS, case_sensitive=False),
         default="default",
         help=help_text,
+    )
+
+
+def journal_option():
+    return click.option(
+        "--journal",
+        "journal_file",
+        default=JOURNAL,
+        show_default=True,
+        type=click.Path(dir_okay=False, path_type=Path),
+        help="Decision journal file.",
     )
 
 

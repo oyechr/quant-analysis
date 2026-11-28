@@ -14,6 +14,7 @@ from .common import (
     echo_progress,
     echo_status,
     get_scoring_config,
+    journal_option,
     record_history,
     to_json,
     workers_option,
@@ -131,22 +132,28 @@ TARGETS_OPTION = click.option(
     "--save", is_flag=True, help="Also write review.json and review.md next to the portfolio file."
 )
 @TARGETS_OPTION
+@journal_option()
 @click.pass_context
-def review(ctx, portfolio_file, config_name, workers, base, as_json, save, targets_file):
-    """Review the holdings in a portfolio file: Exit / Review / Trim / Hold / Add.
+def review(
+    ctx, portfolio_file, config_name, workers, base, as_json, save, targets_file, journal_file
+):
+    """Review the holdings in a portfolio file: Review / Trim / Exit / Add / Hold.
 
     Runs `vet` on every holding, values them in --base, and compares each
     weight to its target: equal risk contribution (every holding the same
     share of portfolio risk), within the limits in --targets. The rules:
 
     \b
-      Exit   a Sell or Strong Sell signal
-      Review a high-severity red flag with a Hold/Buy signal: look into it
+      Review a high-severity red flag, or a journal thesis that broke: look into it
       Trim   weight >= 1.5x target (and 2+ points over), or moves with a
              larger holding (weekly-return correlation >= 0.80)
-      Add    vet verdict Look deeper, below target, no overlap
+      Exit*  a Weak or Poor score band
+      Add*   vet verdict Look deeper, below target, no overlap
       Hold   everything else (funds are only ever Trim or Hold)
       Check  no price data (usually a wrong ticker in the map)
+
+    * rests on the score alone, which summarizes quality, price and risk;
+    the backtest found it doesn't predict returns.
 
     PORTFOLIO_FILE comes from `quant import-portfolio` (default:
     portfolio/portfolio.csv). The first run fetches every holding and its
@@ -161,7 +168,7 @@ def review(ctx, portfolio_file, config_name, workers, base, as_json, save, targe
     from ..portfolio import render_markdown, render_text
 
     result, _ = _run_review(
-        ctx, portfolio_file, config_name, workers, base, targets_file, quiet=as_json
+        ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, as_json
     )
     data = result.to_dict()
     click.echo(to_json(data) if as_json else render_text(data))
@@ -197,9 +204,20 @@ def review(ctx, portfolio_file, config_name, workers, base, as_json, save, targe
     is_flag=True,
     help="Also write rebalance.json and rebalance.md next to the portfolio file.",
 )
+@journal_option()
 @click.pass_context
 def rebalance(
-    ctx, portfolio_file, cash, candidates, targets_file, config_name, workers, base, as_json, save
+    ctx,
+    portfolio_file,
+    cash,
+    candidates,
+    targets_file,
+    config_name,
+    workers,
+    base,
+    as_json,
+    save,
+    journal_file,
 ):
     """Propose trades: sell Exits, trim, add, and buy new candidates.
 
@@ -232,7 +250,7 @@ def rebalance(
     )
 
     result, targets = _run_review(
-        ctx, portfolio_file, config_name, workers, base, targets_file, quiet=as_json
+        ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, as_json
     )
     tickers = _candidate_tickers(candidates, ctx.obj["watchlist_file"])
     if tickers and not as_json:
@@ -254,9 +272,10 @@ def rebalance(
         _save(Path(portfolio_file).parent, "rebalance", data, render_proposal_markdown(data))
 
 
-def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, quiet):
-    """Load the portfolio and the targets file, and review the holdings."""
+def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, quiet):
+    """Load the portfolio, the targets file and the journal, and review the holdings."""
     from ..portfolio import load_portfolio, load_targets, review_portfolio
+    from ..tracking import load_journal
 
     try:
         holdings, unmapped = load_portfolio(Path(portfolio_file))
@@ -266,6 +285,10 @@ def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, q
         targets = load_targets(Path(targets_file))
     except (ValueError, OSError) as e:
         raise click.ClickException(f"{targets_file}: {e}") from e
+    try:
+        journal = load_journal(Path(journal_file))
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     if not holdings:
         raise click.ClickException(f"No holdings with a ticker in {portfolio_file}")
 
@@ -281,6 +304,7 @@ def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, q
         data_dir=output_dir,
         progress=None if quiet else echo_progress,
         targets=targets,
+        journal=journal,
     )
     result.unmapped = unmapped
     record_history(output_dir, result.history_rows)

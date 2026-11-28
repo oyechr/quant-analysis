@@ -296,7 +296,7 @@ class TestAnalystTargets:
 
     def test_verdict_mentions_targets_with_enough_analysts(self):
         data = {
-            "header": {"signal": "Hold", "score": 55.0, "confidence": "High"},
+            "header": {"signal": "Mixed", "score": 55.0, "confidence": "High"},
             "fair_value": {
                 "analysts": {"mean": 120.0, "count": 12},
                 "upside_pct": {"analyst_mean": 20.0},

@@ -13,6 +13,12 @@ from ..utils.report import get_currency_symbol
 
 WIDTH = 70
 
+# Under every verdict: what the call is, and what it isn't (scoring.bands)
+VERDICT_NOTE = (
+    "Triage, not a forecast: the score summarizes quality, price and risk, "
+    "and the backtest found no link to later returns."
+)
+
 _SEVERITY_MARK = {"high": "!!", "medium": "! ", "low": "- "}
 _BASIS_LABEL = {
     "yahoo_industry": "Yahoo industry list, similar size",
@@ -59,11 +65,16 @@ def build_sections(data: dict[str, Any], brief: bool = False) -> list[Section]:
     header = data.get("header") or {}
     sym = get_currency_symbol(header.get("currency") or "USD")
     steps = Section("NEXT STEPS", [f"-> {s}" for s in data.get("next_steps") or []])
+    fit = data.get("fit")
     if brief:
-        return [_header_section(data, header, sym), steps]
+        head = _header_section(data, header, sym)
+        if fit:
+            head.blocks.append(f"Fit: {fit_line(fit)}")
+        return [head, steps]
     return [
         _header_section(data, header, sym),
         _red_flags_section(data),
+        *([_fit_section(fit)] if fit else []),
         _peers_section(data),
         _signals_section(data),
         _funds_section(data),
@@ -151,9 +162,10 @@ def _verdict_lines(verdict: dict[str, Any], sym: str) -> list[str]:
     if flip:
         word = "at or below" if flip["direction"] == "up" else "at or above"
         lines.append(
-            f"  Would turn {flip['signal']} {word} {_money(flip['price'], sym)} "
+            f"  Band turns {flip['signal']} {word} {_money(flip['price'], sym)} "
             f"({_pct(flip.get('change_pct'))}), all else equal"
         )
+    lines.append(f"  {VERDICT_NOTE}")
     return lines
 
 
@@ -168,6 +180,82 @@ def _red_flags_section(data: dict[str, Any]) -> Section:
             for f in flags
         ],
     )
+
+
+def _fit_section(fit: dict[str, Any]) -> Section:
+    """What buying it does to the portfolio (portfolio.fit), before -> after."""
+    ccy = fit.get("base_currency") or ""
+    before, after = fit.get("before") or {}, fit.get("after") or {}
+    held = fit.get("held_value") or 0.0
+    what = "more " if held else ""
+    title_amount = f"{fit['amount']:,.0f} {ccy}"
+    blocks: list[Block] = [
+        f"Buying {what}{fit['ticker']} for {title_amount}, against {fit.get('holdings')} holdings: "
+        f"{_share(fit.get('weight_after'))} of the portfolio after"
+        + (f" (held now: {held:,.0f} {ccy})" if held else "")
+    ]
+
+    risk = []
+    if before.get("volatility") is not None and after.get("volatility") is not None:
+        risk.append(f"Volatility {before['volatility']:.1%} -> {after['volatility']:.1%}/yr")
+    old_betas = {b["benchmark"]: b.get("beta") for b in before.get("betas") or []}
+    for b in after.get("betas") or []:
+        old = old_betas.get(b["benchmark"])
+        if old is not None and b.get("beta") is not None:
+            risk.append(f"beta vs {b['benchmark']} {old:.2f} -> {b['beta']:.2f}")
+    if risk:
+        blocks.append(", ".join(risk))
+    spread = []
+    old_d, new_d = before.get("diversification"), after.get("diversification")
+    if old_d is not None and new_d is not None:
+        spread.append(f"Diversification ratio {old_d:.2f} -> {new_d:.2f} (higher is more spread)")
+    if fit.get("risk_share_after") is not None:
+        spread.append(f"its share of the risk {fit['risk_share_after']:.1%}")
+    if spread:
+        blocks.append(", ".join(spread))
+
+    closest = fit.get("closest")
+    if closest:
+        line = (
+            f"Moves most with {closest['ticker']} (weekly correlation {closest['correlation']:.2f})"
+        )
+        if closest.get("redundant"):
+            line = f"!! {line}: close to buying more of {closest['ticker']}"
+        blocks.append(line)
+
+    mix = [
+        f"{m['kind'].lower()} {m['name']} {_share(m.get('before'))} -> {_share(m.get('after'))}"
+        for m in fit.get("mix") or []
+    ]
+    if mix:
+        blocks.append("Adds to: " + ", ".join(mix) + " (share of value)")
+    if fit.get("account"):
+        blocks.append(f"Account: {fit['account']}")
+    blocks += list(fit.get("notes") or [])
+    blocks.append("Arithmetic on what you own, not a forecast. --amount sets the size.")
+    return Section("PORTFOLIO FIT", blocks)
+
+
+def fit_line(fit: dict[str, Any]) -> str:
+    """The fit in one line, for `vet --brief`."""
+    before, after = fit.get("before") or {}, fit.get("after") or {}
+    parts = []
+    if before.get("volatility") is not None and after.get("volatility") is not None:
+        parts.append(f"volatility {before['volatility']:.1%} -> {after['volatility']:.1%}")
+    old_d, new_d = before.get("diversification"), after.get("diversification")
+    if old_d is not None and new_d is not None:
+        parts.append(f"diversification {old_d:.2f} -> {new_d:.2f}")
+    closest = fit.get("closest")
+    if closest:
+        mark = "!! " if closest.get("redundant") else ""
+        parts.append(f"{mark}moves with {closest['ticker']} ({closest['correlation']:.2f})")
+    if fit.get("account"):
+        parts.append(fit["account"])
+    return "; ".join(parts) or "not measurable (see the full vet)"
+
+
+def _share(value: Any) -> str:
+    return f"{value:.1%}" if isinstance(value, int | float) else "N/A"
 
 
 def _peers_section(data: dict[str, Any]) -> Section:
@@ -345,7 +433,7 @@ def _verdict_section(data: dict[str, Any], sym: str) -> Section:
     if flips:
         blocks.append("")
         blocks.append(
-            f"Signal is {flips.get('current_signal')}. Holding everything but price constant:"
+            f"Band is {flips.get('current_signal')}. Holding everything but price constant:"
         )
         for direction in ("up", "down"):
             flip = flips.get(direction)

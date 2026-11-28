@@ -59,7 +59,7 @@ def _r(
         action=action,
         reasons=[f"{action} reason"],
         vet={
-            "header": {"score": score, "signal": "Hold"},
+            "header": {"score": score, "signal": "Mixed"},
             "verdict": {"call": call},
             "red_flags": [{"severity": "high", "title": f} for f in flags],
         },
@@ -98,6 +98,25 @@ class TestSteps:
         assert (trade.side, trade.shares, trade.amount) == (SELL, 5, 500.0)
         assert p.shares_after.get("OUT") is None
         assert p.proceeds == 500.0 and p.cash_left == 500.0
+
+    def test_score_driven_trades_are_marked(self):
+        # The Exit, the Add and the new name rest on the score; the trim doesn't
+        p = _propose(
+            [
+                _r("OUT", EXIT, value=2000.0, target=0.0),
+                _r("FAT", TRIM, value=5000.0, target=0.2),
+                _r("THIN", ADD, value=1000.0, target=0.3),
+                _r("A", value=2000.0, target=0.2),
+            ],
+            [_candidate("NEW", 70.0)],
+            cash=1000.0,
+        )
+        marked = {t.ticker: t.from_score for t in p.trades}
+        assert marked == {"OUT": True, "FAT": False, "THIN": True, "NEW": True}
+
+        text = render_proposal_text(p.to_dict())
+        assert "SELL*" in text and "BUY*" in text and "\n  SELL " in text
+        assert "* From the score alone" in text
 
     def test_review_and_check_never_trade(self):
         p = _propose(

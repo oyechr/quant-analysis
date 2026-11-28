@@ -6,12 +6,15 @@ Hold / Add for each, plus portfolio-level problems: sector and currency
 concentration, and holdings that move together. The rules are explicit and
 testable, like the red flags (see `decide_action`):
 
-- Exit: a Sell or Strong Sell signal.
-- Review: a high-severity red flag with a Hold or Buy signal. Red flags such
+- Exit: a Weak or Poor band (from the score alone).
+- Review: a high-severity red flag, or an open journal thesis that broke,
+  when the band isn't Weak or Poor. Red flags such
   as Altman Z or Beneish M are screening models with known false positives
   (telecoms read as distressed, acquisitions as manipulation), so for a stock
   you own they mean "look into it", not "sell". `vet` still says Pass, since
-  for a new candidate there's no cost to walking away.
+  for a new candidate there's no cost to walking away. A broken thesis is
+  your own rule (a stop, a minimum score, a new high flag; see
+  tracking.journal), so it is asked about, not acted on.
 - Trim: the weight is well above its target (equal risk contribution, see
   `targets.py`), or the holding moves
   with a larger one (weekly-return correlation >= 0.80, in the base currency).
@@ -20,8 +23,13 @@ testable, like the red flags (see `decide_action`):
 - Hold: everything else.
 - Check: no data (usually a wrong ticker in the map).
 
+Exit and Add rest on the score, which Phase 8 found doesn't predict returns
+(scoring.bands); they are marked `from_score` and listed after the actions
+that don't (Review, Trim).
+
 Funds (ETFs) have no statements, so their vet verdict means little: they are
-never Exit, Review or Add, only Trim (by weight or overlap) or Hold.
+never Exit or Add, only Trim (by weight or overlap) or Hold, and Review only
+when a journal thesis on them broke.
 
 Values are in one base currency (NOK by default), converted with Yahoo FX
 rates. Taxes are ignored except for a note when a sale would realize a gain
@@ -31,7 +39,7 @@ outside an ASK. The portfolio-level exposure (risk, beta, factor tilts) is in
 
 import logging
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -42,7 +50,9 @@ from ..comparison import identify_correlation_flags
 from ..data_fetcher import DataFetcher
 from ..pipeline import AnalysisOptions
 from ..scoring import ScoringConfig
-from ..tracking.history import Row, history_row
+from ..scoring.bands import LOW_BANDS
+from ..tracking.history import Row, history_row, load_history
+from ..tracking.journal import Decision, check_journal
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
 from ..utils.financial import finite_float, to_float
 from ..utils.fx import conversion_rate
@@ -68,9 +78,9 @@ TRIM = "Trim"
 HOLD = "Hold"
 ADD = "Add"
 CHECK = "Check"
-ACTION_ORDER = [EXIT, REVIEW, TRIM, ADD, CHECK, HOLD]
-
-_SELL_SIGNALS = ("Sell", "Strong Sell")
+# What doesn't rest on the score comes first
+ACTION_ORDER = [REVIEW, TRIM, EXIT, ADD, CHECK, HOLD]
+SCORE_ACTIONS = (EXIT, ADD)
 
 # Trim when the weight is at least 1.5x the target and at least
 # 2 percentage points above it (so tiny positions aren't flagged over noise)
@@ -127,7 +137,13 @@ class HoldingReview:
     target_weight: float | None = None
     gain_pct: float | None = None
     moves_with: tuple[str, float] | None = None  # larger holding, correlation
+    thesis_broken: list[str] = field(default_factory=list)  # from the journal
     error: str | None = None
+
+    @property
+    def from_score(self) -> bool:
+        """The action rests on the score alone (see scoring.bands)."""
+        return self.action in SCORE_ACTIONS
 
     @property
     def call(self) -> str | None:
@@ -151,7 +167,9 @@ class HoldingReview:
             "cost_basis": h.cost_basis,
             "cost_currency": h.currency,
             "action": self.action,
+            "from_score": self.from_score,
             "reasons": self.reasons,
+            "thesis_broken": self.thesis_broken,
             "verdict": self.vet.get("verdict"),
             "signal": self.signal,
             "score": self.score,
@@ -320,8 +338,12 @@ def review_portfolio(
     data_dir: str = "data",
     progress: Callable[[str, Exception | None], None] | None = None,
     targets: TargetSettings | None = None,
+    journal: Sequence[Decision] = (),
 ) -> PortfolioReview:
-    """Vet every holding, value it in the base currency and decide an action."""
+    """
+    Vet every holding, value it in the base currency and decide an action.
+    `journal` (tracking.load_journal) adds each open thesis that broke.
+    """
     targets = targets or TargetSettings()
     fetcher = fetcher or DataFetcher(cache_dir=data_dir)
     options = options or AnalysisOptions(include_context=False)
@@ -361,6 +383,9 @@ def review_portfolio(
     exposure = _exposure(list(reviews.values()), market)
     target_notes = _set_targets(list(reviews.values()), exposure, targets)
     _find_overlaps(list(reviews.values()), exposure.correlations)
+    if journal:
+        # This run's rows come last, so they are the latest for today
+        _find_broken_theses(reviews, journal, [*load_history(data_dir), *history])
 
     for review in reviews.values():
         review.action, review.reasons = decide_action(review)
@@ -387,11 +412,17 @@ def review_portfolio(
 def apply_vet(review: HoldingReview, data: dict[str, Any], info: dict[str, Any]) -> None:
     """Fill a review from `vet_ticker`'s result (to_dict) and the report's info."""
     review.vet = data
+    apply_info(review, info)
+    review.price = finite_float((data.get("header") or {}).get("price"))
+
+
+def apply_info(review: HoldingReview, info: dict[str, Any]) -> None:
+    """The facts a review takes from Yahoo info: fund or not, sector, country, price, currency."""
     review.is_fund = is_fund(info, review.holding.name)
     review.sector = "Fund" if review.is_fund else _clean(info.get("sector"))
     review.country = _clean(info.get("country"))
     review.characteristics = characteristics(info)
-    review.price = finite_float((data.get("header") or {}).get("price"))
+    review.price = finite_float(info.get("current_price"))
     review.listing_currency = info.get("currency") or review.holding.currency
 
 
@@ -497,6 +528,16 @@ def _find_overlaps(reviews: list[HoldingReview], correlations: pd.DataFrame) -> 
         review.moves_with = best
 
 
+def _find_broken_theses(
+    reviews: dict[str, HoldingReview], journal: Sequence[Decision], history: Sequence[Row]
+) -> None:
+    """Each holding's open theses that broke, checked as `quant journal ls` does."""
+    for check in check_journal(journal, history):
+        review = reviews.get(check.decision.ticker)
+        if review is not None and check.broken:
+            review.thesis_broken += check.broken
+
+
 def is_overweight(weight: float | None, target: float | None) -> bool:
     if weight is None or target is None:
         return False
@@ -508,18 +549,19 @@ def has_data(review: HoldingReview) -> bool:
 
 
 def is_exit(review: HoldingReview) -> bool:
-    """A stock with a Sell or Strong Sell signal."""
-    return has_data(review) and not review.is_fund and review.signal in _SELL_SIGNALS
+    """A stock with a Weak or Poor band."""
+    return has_data(review) and not review.is_fund and review.signal in LOW_BANDS
 
 
 def is_under_review(review: HoldingReview) -> bool:
-    """A stock with a high-severity red flag that isn't an Exit."""
-    return (
-        has_data(review)
-        and not review.is_fund
-        and not is_exit(review)
-        and any(f.get("severity") == "high" for f in review.vet.get("red_flags") or [])
+    """
+    A holding with a broken thesis, or a stock with a high-severity red flag,
+    that isn't an Exit. A fund's thesis counts (it's your rule); its flags don't.
+    """
+    high_flag = not review.is_fund and any(
+        f.get("severity") == "high" for f in review.vet.get("red_flags") or []
     )
+    return has_data(review) and not is_exit(review) and (bool(review.thesis_broken) or high_flag)
 
 
 def decide_action(review: HoldingReview) -> tuple[str, list[str]]:
@@ -529,24 +571,27 @@ def decide_action(review: HoldingReview) -> tuple[str, list[str]]:
         return CHECK, [f"no data ({detail}); check the ticker in portfolio/tickers.csv"]
 
     # The verdict itself is shown next to the action, so reasons say why.
-    # Verdict reasons start with the signal ("Sell 44/100 ...") and include
-    # "red flag: ..." for the first high-severity flag.
+    # Verdict reasons start with the score ("score 44/100, Weak ...") and
+    # include "red flag: ..." for the first high-severity flag.
     verdict_reasons: list[str] = list((review.vet.get("verdict") or {}).get("reasons") or [])
     weight, target = review.weight, review.target_weight
     call = review.call
     high_flags = [
         f["title"] for f in review.vet.get("red_flags") or [] if f.get("severity") == "high"
     ]
+    thesis = [f"your thesis broke: {reason}" for reason in review.thesis_broken]
 
     if is_exit(review):
-        return EXIT, _with_tax_note(review, verdict_reasons[:2])
+        return EXIT, _with_tax_note(review, [*verdict_reasons[:2], *thesis])
 
     if is_under_review(review):
+        what = "the flag" if high_flags else "the thesis"
         return REVIEW, [
+            *thesis,
             *(f"red flag: {title.lower()}" for title in high_flags),
-            f"{verdict_reasons[0]}; look into the flag before selling"
+            f"{verdict_reasons[0]}; look into {what} before selling"
             if verdict_reasons
-            else "look into the flag before selling",
+            else f"look into {what} before selling",
         ]
 
     trims: list[str] = []

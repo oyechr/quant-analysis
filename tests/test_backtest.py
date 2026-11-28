@@ -186,17 +186,17 @@ class TestStats:
         obs = pd.DataFrame(
             {
                 "month": ["2026-01"] * 4 + ["2026-02"] * 4,
-                "signal": ["Buy", "Buy", "Sell", None] * 2,
+                "signal": ["Sound", "Sound", "Weak", None] * 2,
                 "excess_1m": [0.02, 0.04, -0.01, 0.5, 0.0, 0.02, -0.03, 0.5],
             }
         )
         rows = {r["band"]: r for r in band_table(obs, [1])}
 
-        assert rows["Buy"]["observations"] == 4 and rows["Buy"]["share"] == pytest.approx(4 / 6)
-        assert rows["Buy"]["1m"]["mean"]["mean"] == pytest.approx(0.02)  # months: 0.03, 0.01
-        assert rows["Buy"]["1m"]["beat"] == pytest.approx(0.75)
-        assert rows["Sell"]["1m"]["mean"]["mean"] == pytest.approx(-0.02)
-        assert rows["Strong Buy"]["observations"] == 0 and rows["Strong Buy"]["1m"]["mean"] is None
+        assert rows["Sound"]["observations"] == 4 and rows["Sound"]["share"] == pytest.approx(4 / 6)
+        assert rows["Sound"]["1m"]["mean"]["mean"] == pytest.approx(0.02)  # months: 0.03, 0.01
+        assert rows["Sound"]["1m"]["beat"] == pytest.approx(0.75)
+        assert rows["Weak"]["1m"]["mean"]["mean"] == pytest.approx(-0.02)
+        assert rows["Strong"]["observations"] == 0 and rows["Strong"]["1m"]["mean"] is None
         assert rows["All"]["observations"] == 6  # unscored rows left out
 
 
@@ -215,7 +215,7 @@ def _stub_score_window(window: pd.DataFrame, *_: object) -> dict[str, object]:
     trend = float(close.iloc[-1] / close.iloc[0])
     return {
         "composite": 50.0 + 10.0 * (trend - 1.0),
-        "signal": "Hold",
+        "signal": "Mixed",
         "technical": 50.0,
         "risk": 60.0,
         "momentum": trend,
@@ -238,7 +238,7 @@ def test_score_window_on_real_prices():
 
     assert set(scores) == set(_stub_score_window(window))
     assert 0 <= scores["composite"] <= 100
-    assert scores["signal"] in {"Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"}
+    assert scores["signal"] in {"Strong", "Sound", "Mixed", "Weak", "Poor"}
     assert scores["technical"] is not None and scores["risk"] is not None
     assert math.isfinite(scores["momentum"]) and scores["low_vol"] > 0
     assert math.isfinite(scores["beta"])
@@ -260,7 +260,7 @@ class TestRunBacktest:
         assert (
             excess["signals"]["momentum"]["1m"]["ic"]["n"] == 11
         )  # the last month has no 1m return
-        assert {row["band"] for row in excess["bands"]} >= {"Hold", "All"}
+        assert {row["band"] for row in excess["bands"]} >= {"Mixed", "All"}
         assert set(data["summary"]) == {"excess", "alpha", "ret"}
 
         text = render_text(data)
@@ -269,7 +269,7 @@ class TestRunBacktest:
             "QUINTILE SPREAD",
             "HIT RATE",
             "BETA-ADJUSTED",
-            "SIGNAL BANDS",
+            "SCORE BANDS",
             "CAVEATS",
         )
         for title in titles:

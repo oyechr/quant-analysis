@@ -2,7 +2,7 @@
 Vet a Ticker
 
 One-screen verdict: score, red flags, peer valuation, signals, fund activity,
-fair value range, and what would change the signal. Runs the analysis
+fair value range, and what would change the band. Runs the analysis
 pipeline with no file I/O (saving is up to the caller).
 """
 
@@ -17,6 +17,7 @@ from ..data_fetcher import DataFetcher
 from ..markets import ticker_suffix
 from ..pipeline import AnalysisBundle, AnalysisOptions, analyze_ticker
 from ..scoring import ScoringConfig, StockScorer
+from ..scoring.bands import HIGH_BANDS, LOW_BANDS
 from ..scoring.scorer import ScoringResult
 from ..utils.fx import normalize_info
 from .ownership import FundActivity, fund_activity
@@ -172,19 +173,17 @@ PASS = "Pass"
 # A flip further away than this isn't actionable, so the summary leaves it out
 MAX_FLIP_PCT = 50.0
 
-_BUY_SIGNALS = ("Buy", "Strong Buy")
-_SELL_SIGNALS = ("Sell", "Strong Sell")
-
 
 def summarize_verdict(data: dict[str, Any], today: datetime | None = None) -> dict[str, Any]:
     """
     The bottom line of a vet, from `VetResult.to_dict()` output.
 
-    - Pass: a high-severity red flag, or a Sell/Strong Sell signal.
-    - Look deeper: a Buy/Strong Buy signal with at least Medium confidence.
+    - Pass: a high-severity red flag, or a Weak or Poor band.
+    - Look deeper: a Sound or Strong band with at least Medium confidence.
     - Watch: everything else.
 
-    Reasons are short phrases, most decisive first.
+    The call is a triage of what to read further, not a forecast (see
+    scoring.bands). Reasons are short phrases, most decisive first.
     """
     header = data.get("header") or {}
     signal = header.get("signal")
@@ -192,16 +191,16 @@ def summarize_verdict(data: dict[str, Any], today: datetime | None = None) -> di
     flags = data.get("red_flags") or []
     high = [f for f in flags if f.get("severity") == "high"]
 
-    if high or signal in _SELL_SIGNALS:
+    if high or signal in LOW_BANDS:
         call = PASS
-    elif signal in _BUY_SIGNALS and header.get("confidence") in ("High", "Medium"):
+    elif signal in HIGH_BANDS and header.get("confidence") in ("High", "Medium"):
         call = LOOK_DEEPER
     else:
         call = WATCH
 
     reasons: list[str] = []
     if score is not None:
-        reasons.append(f"{signal} {score:.0f}/100 ({header.get('confidence')} confidence)")
+        reasons.append(f"score {score:.0f}/100, {signal} ({header.get('confidence')} confidence)")
     # Low-severity flags are data notes (thin coverage), not findings about the company
     medium = [f for f in flags if f.get("severity") == "medium"]
     if high:

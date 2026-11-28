@@ -268,7 +268,8 @@ def calculate_kelly_criterion(price_data: pd.DataFrame) -> dict | None:
     Or equivalently: Kelly% = W - (1-W)/R
     where W = win rate, R = win/loss ratio (average win / average loss)
 
-    Returns full Kelly and practical half-Kelly (less aggressive, recommended).
+    Returns full Kelly and half-Kelly. Both treat the past period's returns as
+    the expected ones, so they describe the past, not a position size.
     Based on daily returns — represents theoretical optimal daily allocation.
 
     Args:
@@ -304,25 +305,25 @@ def calculate_kelly_criterion(price_data: pd.DataFrame) -> dict | None:
     # Kelly formula: f* = W - (1-W)/R
     kelly_pct = win_rate - (1 - win_rate) / payoff_ratio
 
-    # Half-Kelly (recommended practical sizing)
+    # Half-Kelly (the usual practical fraction; both assume the past returns continue)
     half_kelly = kelly_pct / 2
 
-    # Interpretation
+    # What the past period looked like (the keys are kept for the JSON)
     if kelly_pct <= 0:
         recommendation = "no_position"
-        description = "Negative edge - do not allocate"
+        description = "The past period lost more than it won"
     elif half_kelly < 0.05:
         recommendation = "minimal"
-        description = "Very small edge - minimal position"
+        description = "The past period won slightly more than it lost"
     elif half_kelly < 0.15:
         recommendation = "moderate"
-        description = "Moderate edge - standard position"
+        description = "The past period won moderately more than it lost"
     elif half_kelly < 0.25:
         recommendation = "significant"
-        description = "Strong edge - can size up"
+        description = "The past period won clearly more than it lost"
     else:
         recommendation = "large"
-        description = "Very strong edge (verify not overfitting)"
+        description = "The past period won far more than it lost (unlikely to last)"
 
     return {
         "kelly_pct": kelly_pct * 100,

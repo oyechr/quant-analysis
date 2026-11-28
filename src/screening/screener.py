@@ -333,7 +333,7 @@ def format_screen_table(result: ScreenResult) -> str:
         f"{len(result.scored)} scored",
         "=" * 100,
         "",
-        f"  {'#':>3} {'Ticker':<10} {'Name':<22} {'Sector':<18} {'Score':>5}  {'Signal':<11} "
+        f"  {'#':>3} {'Ticker':<10} {'Name':<22} {'Sector':<18} {'Score':>5}  {'Band':<11} "
         f"{'Conf':<6} {'FRank':>5}  {'Val':>3} {'Qua':>3} {'Mom':>3} {'LVo':>3}",
         "  " + "-" * 98,
     ]
@@ -363,8 +363,10 @@ def format_screen_table(result: ScreenResult) -> str:
 
     lines += [
         "",
-        "  Score = composite 0-100 (technical/fundamental/risk/valuation).",
+        "  Score = composite 0-100 (technical/fundamental/risk/valuation); Band = its range.",
         "  FRank = factor rank in the universe; Val/Qua/Mom/LVo = factor percentiles (100 = best).",
+        "  Neither the score nor the factor rank predicted returns in the backtest: use the",
+        "  list to choose what to vet, not what to buy.",
     ]
     return "\n".join(lines)
 

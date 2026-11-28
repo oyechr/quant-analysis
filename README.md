@@ -9,7 +9,7 @@ A command-line companion for stock picking with free Yahoo Finance data. It help
 
 Everything is rule-based and explained in the output. It's built for a Norwegian investor (NOK base currency, Oslo listings, Nordnet's ASK and AF accounts), but works for any market Yahoo covers.
 
-> These are rule-based suggestions from free data, not advice. The Buy/Hold/Sell bands are rules of thumb: the backtest found no edge in the price-based part of the score, and a 14-year test on SEC filings as they were found none in the fundamental part either (see [`quant backtest`](#quant-backtest)). Read a score as a summary of a company's quality, price and risk, not as a forecast of its return.
+> These are rule-based summaries from free data, not advice. **The score is not a forecast.** A 14-year test on the S&P 500, using SEC filings as they were known at the time, found that neither the score nor any measure in it predicted later returns, and a 5-year test found the same for the price-based part (see [`quant backtest`](#quant-backtest)). A score and its band (Strong, Sound, Mixed, Weak, Poor) summarize a company's quality, price and risk. What the tool is good for is knowing what you own, controlling risk and sizing, and trading by rules decided beforehand.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ quant screen sp100 --top 10          # the best-scoring names in an index
 quant vet EQNR.OL                    # one-screen verdict on a ticker
 quant watchlist add AAPL --thesis "Services growth"
 quant changes                        # what moved on the watchlist and holdings since last time
-quant review                         # your holdings: Exit / Review / Trim / Hold / Add
+quant review                         # your holdings: Review / Trim / Exit / Add / Hold
 ```
 
 ## Which command
@@ -112,7 +112,7 @@ quant screen --list                            # the built-in universes
 - **Universes:** `sp500`, `sp100`, `nasdaq100`, `obx` (from Nasdaq's and Wikipedia's lists, cached for 30 days); `oslo`, `stockholm`, `copenhagen`, `helsinki`, or `nordic` for all four (every company Yahoo lists on the exchange, small caps included, from Yahoo's screener; bonds and duplicate lines, which have no market cap, are left out); `discover` (the last `quant discover` picks); `watchlist`; a ticker file (one or more per line, `#` comments, or a CSV with a `ticker` column); or literal tickers. Mix them freely.
 - **Stage 1, rank:** company info and a year of prices per ticker. Each is ranked against the others on value (earnings yield, book/price), quality (ROE, leverage), momentum (12-1 month return) and low volatility, as percentiles (100 = best).
 - **Stage 2, score:** the full technical, fundamental, risk and valuation analysis for the top N.
-- **The table:** one row per scored ticker, in factor-rank order. Score, Signal and Conf are the composite, its band and its confidence (as in `report`). FRank is the stage 1 rank in the universe (1 = best), from the factor percentiles weighted value 25%, quality 25%, momentum 30% and low volatility 20%. Val, Qua, Mom and LVo are those percentiles. A `!` line under a ticker is a data warning, such as stale prices. A high FRank with a low Score means cheap or strong on the simple factors but weak in the full analysis; that's worth a `vet` before trusting either.
+- **The table:** one row per scored ticker, in factor-rank order. Score, Band and Conf are the composite, its band and its confidence (as in `report`). FRank is the stage 1 rank in the universe (1 = best), from the factor percentiles weighted value 25%, quality 25%, momentum 30% and low volatility 20%. Val, Qua, Mom and LVo are those percentiles. A `!` line under a ticker is a data warning, such as stale prices. A high FRank with a low Score means cheap or strong on the simple factors but weak in the full analysis; that's worth a `vet` before trusting either. Neither the score nor the factor rank predicted returns in the backtest, so the screen chooses what to vet, not what to buy.
 - **Filters:**
   - `--sector` / `--exclude-sector` match a sector or industry substring, and can be repeated.
   - `--min-mcap` / `--max-mcap` (e.g. `500M`, `10B`) are in the universe's own currency: NOK for `obx`, and USD when it mixes currencies. `--currency` picks another.
@@ -152,17 +152,25 @@ quant vet AAPL --peers "MSFT,GOOGL,META"
 quant vet EQNR.OL --peers "AKRBP.OL,VAR.OL"  # home-market peers
 quant vet NVDA --config growth --save        # also writes data/NVDA/reports/vet.json + vet.md
 quant vet AAPL --brief                       # verdict, key facts and next steps only
+quant vet NVDA --amount 20000                # the portfolio fit for a 20,000 NOK purchase
 ```
 
-It opens with `VERDICT: Look deeper / Watch / Pass` and the reasons:
+It opens with `VERDICT: Look deeper / Watch / Pass` and the reasons. The verdict is triage (what deserves your reading time), not a forecast:
 
-- **Pass:** a high-severity red flag or a Sell signal.
-- **Look deeper:** a Buy signal with at least medium confidence.
+- **Pass:** a high-severity red flag, or a Weak or Poor band.
+- **Look deeper:** a Sound or Strong band with at least medium confidence.
 - **Watch:** everything else.
 
 The sections that follow:
 
 - **Red flags:** Beneish M-Score, Altman Z distress, repeated negative free cash flow, ongoing share dilution (a one-off issuance, such as a merger, is medium), uncovered dividend, weak interest cover, stale statements, low data coverage, and stale prices.
+- **Portfolio fit** (when `portfolio/portfolio.csv` exists): what buying it would do to what you own, for a purchase of `--amount` in `--base` (default: the median holding's value, as new money). Arithmetic, not a forecast:
+  - volatility, beta against Oslo and the world, and the diversification ratio (the holdings' average volatility over the portfolio's: 1 means everything moves as one, higher is more spread), before and after;
+  - its own share of the portfolio's risk afterwards;
+  - the holding it moves with most (weekly correlation in NOK), with a warning at 0.80 or more, where buying it is close to buying more of that holding;
+  - the share of value in its sector, country and currency, before and after;
+  - the account it can go in (ASK only takes EEA companies).
+  - A candidate with less than 18 months of prices, or a price that stopped, gets the mix and the account but no risk numbers. The holdings are valued from Yahoo's quotes and two years of closes, without vetting each one, so the fit adds only seconds. `--no-fit` leaves it out, `--portfolio` reads another file; `--brief` shows it as one line.
 - **Peer valuation:** P/E, forward P/E, EV/EBITDA, P/S, P/B and FCF yield against the peer median, with percentiles.
   - **Choosing peers:** your `--peers`; otherwise Yahoo's industry list, topped up from its sector list. Only companies within 0.1x-10x of the ticker's market cap are kept, and other listings of the same company are dropped.
   - **Home-market peers:** Yahoo's lists are mostly US companies, so use `--peers` for those.
@@ -171,7 +179,7 @@ The sections that follow:
 - **Fund activity:** which tracked funds hold the ticker and what they did last quarter. This needs the cache from `quant discover`.
 - **What would change the verdict:**
   - analyst targets and a fair value range (DCF, Monte Carlo, DDM);
-  - the price at which valuation alone would move the signal one band;
+  - the price at which valuation alone would move the score one band;
   - trade levels.
 - **Strengths, concerns and next steps.**
 
@@ -189,7 +197,7 @@ quant --format toon report MSFT --exclude-technical
 
 **The scorecard** (also what `quant score` summarizes):
 
-- **Composite score, signal and confidence** (see [Composite score](#composite-score)).
+- **Composite score, band and confidence** (see [Composite score](#composite-score)).
 - **Dimension breakdown:** each dimension's score, with `[N% data]`, the share of its measures that had data.
 - **Strengths and concerns:** notes each dimension adds when a measure crosses a rule-of-thumb line (ROE of 20% or more, beta above 1.8, RSI of 70 or more, and so on), in the order technical, fundamental, risk, valuation. The scorecard shows the first five of each; the JSON has them all.
 - **Trade levels:** see below.
@@ -216,7 +224,7 @@ quant compare AAPL MSFT --weights "0.6,0.4"    # plus a portfolio view
 quant compare EQNR BP --save-chart data/corr.png
 ```
 
-- **`score`** prints one row per ticker: composite, signal, confidence, and the four dimension scores (Tech, Fund, Risk, Val; N/A without data).
+- **`score`** prints one row per ticker: composite, band, confidence, and the four dimension scores (Tech, Fund, Risk, Val; N/A without data).
 - **`compare`** prints four tables: the scores, relative valuation (P/E, forward P/E, P/B, PEG, EV/EBITDA, FCF yield, DCF upside), key metrics (market cap, revenue growth, ROE, dividend yield, beta), and the correlation of daily returns.
 - **Diversification:** a score from the average correlation, pairs that move together (correlation above 0.8), hedges (below -0.3), and suggested weights by inverse volatility next to equal weights and each ticker's annual volatility.
 - **`--weights`** adds a portfolio view: the weighted score and beta, and a diversification ratio from the correlations alone (1 means no diversification; higher is better).
@@ -263,12 +271,15 @@ quant review --config value --save     # also writes portfolio/review.json + rev
 
 | Action | Rule |
 |--------|------|
-| Exit | A Sell or Strong Sell signal |
-| Review | A high-severity red flag with a Hold or Buy signal. Altman and Beneish have known false positives, so for a stock you own the flag means "look into it", not "sell" |
+| Review | A high-severity red flag, or an open journal thesis that broke (below its stop, under its minimum score, a new high red flag), when the band isn't Weak or Poor. Altman and Beneish have known false positives, so for a stock you own the flag means "look into it", not "sell" |
 | Trim | The weight is at least 1.5x its target and 2+ points above it, or the holding moves with a larger one (weekly correlation of 0.80 or more) |
-| Add | `vet` says Look deeper, the weight is below target, and it doesn't overlap a larger holding |
-| Hold | Everything else. Funds are only ever Trim or Hold |
+| Exit* | A Weak or Poor band |
+| Add* | `vet` says Look deeper, the weight is below target, and it doesn't overlap a larger holding |
+| Hold | Everything else. Funds are only ever Trim or Hold, or Review when a thesis on them broke |
 | Check | No price data, usually a wrong ticker in `portfolio/tickers.csv` |
+
+- **What rests on the score:** Exit and Add come from the score alone, so they are marked `*` in the table (and in `rebalance`'s trades). The score summarizes quality, price and risk and was not found to predict returns, so weigh a starred action below a red flag, a weight off target, or your own thesis. Those come first in the table.
+- **The journal:** `review` reads `portfolio/journal.toml` (`--journal` for another file) and checks each open thesis the way `quant journal ls` does.
 
 - **The table:** each holding's weight, its share of the portfolio's risk, its target, gain, score, verdict and main reason.
 - **The portfolio view:**
@@ -298,7 +309,7 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
 
 - **The output:**
   - a summary line: sales, buys, cash left, and the net estimated AF tax;
-  - the trades table, with an account for each trade;
+  - the trades table, with an account for each trade (`*` marks a trade that rests on the score alone: an Exit, an Add or a new name);
   - before and after: volatility, betas, effective positions, and the sector, country and currency mix (after the trades, as shares of the holdings plus the cash left, which gets its own line);
   - the trades that weren't made, and why.
 - **Accounts:**
@@ -325,7 +336,7 @@ The list lives in `watchlist.toml` (`quant --watchlist FILE ...` for another fil
 
 Rescores the watchlist, your holdings (`portfolio/portfolio.csv`, marked "held") and the tickers with an open journal thesis, or only the tickers given. Each one is compared with its last run from an earlier day, on the same preset. Tickers with something worth a look come first:
 
-- a signal change, or a score move of 3+ points (with the dimensions that moved 5+);
+- a band change, or a score move of 3+ points (with the dimensions that moved 5+);
 - red flags that appeared or cleared;
 - a price within 5% of, or past, the target or stop;
 - earnings in the next 14 days.
@@ -374,12 +385,12 @@ quant journal lookback --since 2026-01-01
 ```
 
 - **Actions:** `buy` and `add` need a thesis. If the ticker is on the watchlist, its thesis, target and stop are used when none are given. `trim` and `sell` take the reason as `--thesis`, and a sell closes the ticker's open buys and adds.
-- **Snapshot:** `add` scores the ticker on the default preset (the one the daily run keeps fresh) and saves the score, signal, red flags and last close, or your `--price`, with the decision. With `--date` for an earlier decision, the snapshot comes from the score history, if there's a row within a week.
+- **Snapshot:** `add` scores the ticker on the default preset (the one the daily run keeps fresh) and saves the score, band, red flags and last close, or your `--price`, with the decision. With `--date` for an earlier decision, the snapshot comes from the score history, if there's a row within a week.
 - **Checks** (in `journal ls` and every `changes` run), against the latest history row:
-  - **Broken:** below the stop, under `--min-score`, or a Sell signal or high red flag that wasn't there at the decision. `add` warns when a thesis is broken from the start, for example a minimum above today's score.
+  - **Broken:** below the stop, under `--min-score`, or a Weak or Poor band or high red flag that wasn't there at the decision. `review` makes such a holding a Review. `add` warns when a thesis is broken from the start, for example a minimum above today's score.
   - **Check:** the target or `--review-by` date reached, the score down 10+ points since the decision, or no score in a week.
   - `--exit-if` isn't checked automatically. It's shown next to the flagged theses, so you can judge it yourself.
-- **Look-back:** each decision from the close on its date to the close when it was sold, or today, against its home benchmark. A buy or add was a good call if it beat the benchmark, and a trim or sell if the stock lagged it afterwards. The results are grouped by the signal at the time, which shows over the years whether following the signal helped. Dividends, costs and currency moves aren't included.
+- **Look-back:** each decision from the close on its date to the close when it was sold, or today, against its home benchmark. A buy or add was a good call if it beat the benchmark, and a trim or sell if the stock lagged it afterwards. The results are grouped by the score band at the time, which shows over the years whether following the score helped. Dividends, costs and currency moves aren't included.
 
 #### `quant watch`
 
@@ -405,7 +416,7 @@ quant backtest sp500 --fundamentals --years 14 --price-scores   # plus the techn
 ```
 
 **Method:**
-- At every month-end, each ticker is scored on the prices up to that day only: the technical and risk scores, their composite (with the real Buy/Hold/Sell bands), 12-1 momentum and low volatility.
+- At every month-end, each ticker is scored on the prices up to that day only: the technical and risk scores, their composite (with the real score bands), 12-1 momentum and low volatility.
 - The returns over the next months are then compared with the home index.
 - Results are written to `data/_backtests/`: JSON, Markdown, and a CSV of every ticker-month.
 
@@ -416,7 +427,7 @@ quant backtest sp500 --fundamentals --years 14 --price-scores   # plus the techn
 | Rank IC | Correlation between the signal and the next return, averaged over months. Above about 0.03 is typical for a useful signal |
 | Quintile spread | Return of the top fifth minus the bottom fifth |
 | Hit rate | Share of months the top fifth beat the bottom fifth |
-| Signal bands | Return against the index for each Buy/Hold/Sell band. Useful bands rise from Strong Sell to Strong Buy |
+| Score bands | Return against the index for each band. Bands that forecast returns would rise from Poor to Strong |
 
 Each cell shows the estimate and its 95% interval; `*` marks an interval that excludes zero, which is the only kind of result worth reading as more than noise. In the band table, each cell is the mean monthly return against the index, then (in parentheses) the share of stock-months that beat it.
 
@@ -425,7 +436,7 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 **Statistics:** Newey-West errors, because the 3- and 6-month windows overlap.
 
 **Findings (October 2021 to September 2026, sp100 and OBX):**
-- **No edge in the composite.** The price-only composite has rank ICs between -0.04 and +0.02, and every interval includes zero. The bands don't rise from Sell to Buy; on sp100, Buy did worst. That is why the bands are documented as rules of thumb.
+- **No edge in the composite.** The price-only composite has rank ICs between -0.04 and +0.02, and every interval includes zero. The bands don't rise from Weak to Sound; on sp100, Sound (then called Buy) did worst. That is why the bands were renamed to describe the score rather than an action.
 - **Low volatility lost** by about 5% over 3 months, beta-adjusted. That goes against the long-run evidence, so the risk score is unchanged for now.
 - **Momentum** leaned positive, but within noise.
 - **Rerun on OBX (November 2021 to October 2026):** the same picture. The technical score's top fifth trailed its bottom fifth by 3.5% over 3 months, at the edge of significance, and not significantly after the beta adjustment. Low volatility trailed by 6.4% over 3 months raw and 4.9% beta-adjusted, so part of its loss was low-beta stocks lagging a rising Oslo market.
@@ -449,7 +460,7 @@ Each cell shows the estimate and its 95% interval; `*` marks an interval that ex
 **Findings (S&P 500 as it was, November 2012 to October 2026, 598 companies):**
 - **Nothing predicted returns.** All 35 tested rows came out "not confirmed": every rank IC within sector against the next month's return is within 0.01 of zero. That covers each fundamental and valuation measure, both dimension scores, the screen's factor composite, momentum, low volatility, the technical and risk scores, and the composite of all four.
 - **Nothing was contradicted either.** The test can see an IC of about 0.02 to 0.04, which is more than these measures are known to deliver in large caps, so it rules out a large edge and not a small one.
-- **The Buy/Hold/Sell bands don't order returns:** over 12 months the Buy band trailed the benchmark by 3.1% and the Sell band beat it by 0.4%.
+- **The bands don't order returns:** over 12 months the Sound band (then called Buy) trailed the benchmark by 3.1% and the Weak band (then Sell) beat it by 0.4%.
 - **Red flags** were not followed by measurably worse returns, in a sample that is missing the companies that failed.
 - **Under the rule:** revenue and earnings growth and the technical score lose their weight; the measures with published support keep theirs, labelled "not confirmed in our sample"; the three candidates are added. The full table is in [docs/DESIGN.md](docs/DESIGN.md).
 - **What it doesn't cover:** Oslo and other small-cap markets, where there is no free point-in-time data yet (the snapshot archive is collecting it).
@@ -506,11 +517,13 @@ Each ticker gets a score from 0 to 100, built from four dimensions, weighted by 
 - **Risk:** volatility, downside deviation, Sharpe, Sortino and Calmar ratios, drawdowns, VaR at 95% and 99%, and beta and alpha against the home index (OSEBX for `.OL`, FTSE 100 for `.L`, DAX for `.DE`, the S&P 500 for US listings).
 - **Valuation:** DCF against the price, P/E, PEG, FCF yield, dividend sustainability, and earnings quality. Banks and insurers skip DCF and FCF yield. A dividend not paid within 1.5 of its usual intervals counts as suspended: no yield, no DDM.
 
-**Combining:** the composite is the preset-weighted average of the dimensions that have data. A dimension with under 50% of its measures available counts for less, in proportion (at 25% it keeps half its weight), so a thin dimension can't swing the score. The signal comes from the score as shown, rounded to whole points.
+**Combining:** the composite is the preset-weighted average of the dimensions that have data. A dimension with under 50% of its measures available counts for less, in proportion (at 25% it keeps half its weight), so a thin dimension can't swing the score. The band comes from the score as shown, rounded to whole points.
 
 **Confidence:** High (75%+), Medium (50%+) or Low. It's 40% from how many of the four dimensions have data, and 60% from their average data coverage (the `[N% data]` next to each dimension). `vet` says Look deeper only with at least Medium confidence.
 
-**Bands:** Strong Buy is 80+, Buy 65-80, Hold 50-65, Sell 35-50, and Strong Sell below 35. Read a band as a summary of the score, not as a forecast.
+**Bands:** Strong is 80+, Sound 65-80, Mixed 50-65, Weak 35-50, and Poor below 35. A band describes the score, not what the stock will do. Until November 2026 they were called Strong Buy, Buy, Hold, Sell and Strong Sell; older rows in the score history and the journal are read under the new names.
+
+**Kelly fraction** (in `report`): the share of capital the Kelly formula gives from the past year's daily win rate and payoff. It assumes those continue, so it describes the past and is not a position size; `review` sizes by risk.
 
 ### Valuation
 
@@ -635,7 +648,7 @@ min_score = 50.0
 review_by = 2027-05-01
 preset = "default"      # the snapshot from here on
 score = 62.0
-signal = "Hold"
+signal = "Mixed"      # the score's band
 currency = "NOK"
 flags = []           # every red flag title at the decision
 ```

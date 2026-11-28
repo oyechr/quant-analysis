@@ -4,6 +4,7 @@ names and amounts); real holdings never go in tests.
 """
 
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -23,6 +24,7 @@ from src.portfolio import (
     review_portfolio,
 )
 from src.portfolio.review import (
+    ACTION_ORDER,
     ADD,
     CHECK,
     EXIT,
@@ -33,6 +35,7 @@ from src.portfolio.review import (
     is_overweight,
     summarize_portfolio,
 )
+from src.tracking import Decision
 
 
 def _write_portfolio(path, rows):
@@ -78,7 +81,7 @@ def test_load_portfolio_keeps_numeric_account_labels(tmp_path):
 
 
 def _review(call="Watch", score=55.0, weight=0.05, target=0.05, **kwargs):
-    """A reviewed holding; a "Pass" call comes with a Sell signal unless flags are given."""
+    """A reviewed holding; a "Pass" call comes with a Weak band unless flags are given."""
     holding = Holding(
         ticker=kwargs.pop("ticker", "TST"),
         name="Test Corp",
@@ -88,7 +91,7 @@ def _review(call="Watch", score=55.0, weight=0.05, target=0.05, **kwargs):
         accounts=kwargs.pop("accounts", ["AF"]),
     )
     flags = kwargs.pop("flags", [])
-    signal = kwargs.pop("signal", "Sell" if call == "Pass" and not flags else "Hold")
+    signal = kwargs.pop("signal", "Weak" if call == "Pass" and not flags else "Mixed")
     vet = {
         "header": {"score": score, "signal": signal},
         "verdict": {"call": call, "reasons": [f"{signal} {score}/100", "no red flags"]},
@@ -99,21 +102,45 @@ def _review(call="Watch", score=55.0, weight=0.05, target=0.05, **kwargs):
 
 
 class TestDecideAction:
-    def test_sell_signal_exits(self):
-        action, reasons = decide_action(_review(call="Pass", score=40.0))
+    def test_low_band_exits(self):
+        review = _review(call="Pass", score=40.0)
+        action, reasons = decide_action(review)
         assert action == EXIT
-        assert reasons[0] == "Sell 40.0/100"
+        assert reasons[0] == "Weak 40.0/100"
+        review.action = action
+        assert review.from_score and review.to_dict()["from_score"] is True
 
-    def test_red_flag_with_hold_signal_is_review(self):
+    def test_red_flag_with_mixed_band_is_review(self):
         review = _review(call="Pass", flags=["Altman Z-Score in distress zone"])
         action, reasons = decide_action(review)
         assert action == REVIEW
         assert reasons[0] == "red flag: altman z-score in distress zone"
-        assert reasons[-1] == "Hold 55.0/100; look into the flag before selling"
+        assert reasons[-1] == "Mixed 55.0/100; look into the flag before selling"
+        review.action = action
+        assert not review.from_score
 
-    def test_sell_signal_with_red_flag_exits(self):
-        review = _review(call="Pass", signal="Sell", flags=["Negative free cash flow"])
+    def test_low_band_with_red_flag_exits(self):
+        review = _review(call="Pass", signal="Weak", flags=["Negative free cash flow"])
         assert decide_action(review)[0] == EXIT
+
+    def test_broken_thesis_is_review(self):
+        review = _review(thesis_broken=["below stop 90 (price 85.00)"])
+        action, reasons = decide_action(review)
+        assert action == REVIEW
+        assert reasons[0] == "your thesis broke: below stop 90 (price 85.00)"
+        assert reasons[-1] == "Mixed 55.0/100; look into the thesis before selling"
+
+    def test_broken_thesis_is_named_on_an_exit(self):
+        review = _review(call="Pass", score=40.0, thesis_broken=["score 40 under the minimum 50"])
+        action, reasons = decide_action(review)
+        assert action == EXIT
+        assert "your thesis broke: score 40 under the minimum 50" in reasons
+
+    def test_broken_thesis_on_a_fund_is_review_but_its_flags_are_not(self):
+        broken = _review(is_fund=True, thesis_broken=["below stop 90 (price 85.00)"])
+        assert decide_action(broken)[0] == REVIEW
+        flagged = _review(is_fund=True, flags=["Altman Z-Score in distress zone"])
+        assert decide_action(flagged)[0] == HOLD
 
     def test_review_beats_trim(self):
         review = _review(call="Pass", flags=["Share count dilution"], weight=0.2, target=0.05)
@@ -152,7 +179,7 @@ class TestDecideAction:
     def test_watch_holds(self):
         action, reasons = decide_action(_review(call="Watch"))
         assert action == HOLD
-        assert reasons == ["Hold 55.0/100", "no red flags"]
+        assert reasons == ["Mixed 55.0/100", "no red flags"]
 
     def test_no_data_is_check(self):
         review = HoldingReview(
@@ -295,11 +322,54 @@ def test_review_portfolio_end_to_end(review_market, tmp_path):
     assert all(r.target_weight == 0.0 for r in valued if r.action == EXIT)
     assert summary["targets"]["method"] == "equal risk contribution"
 
+    # What doesn't rest on the score leads; the order is in ACTION_ORDER
+    order = [h["action"] for h in result.to_dict()["holdings"]]
+    assert order == sorted(order, key=ACTION_ORDER.index)
+    assert ACTION_ORDER[:3] == [REVIEW, TRIM, EXIT]
+
     text = render_text(result.to_dict())
     assert "Targets: equal risk contribution" in text
     assert text.index("PORTFOLIO REVIEW") < text.index("PORTFOLIO\n") < text.index("NOTES")
     assert "BAD.OL" in text
     assert "Volatility" in text and "Factor tilts" in text and "By country" in text
+
+
+def test_a_broken_journal_thesis_makes_a_review(review_market, tmp_path):
+    # A stop far above any price breaks the thesis on TST
+    journal = [Decision("TST", date(2026, 1, 5), "buy", thesis="test", stop=1_000_000.0)]
+    result = review_portfolio(
+        _holdings(),
+        fetcher=DataFetcher(cache_dir=str(tmp_path)),
+        options=AnalysisOptions(include_context=False),
+        workers=1,
+        data_dir=str(tmp_path),
+        targets=TargetSettings(limits=Limits(max_position=1.0, max_sector=1.0)),
+        journal=journal,
+    )
+    tst = next(r for r in result.holdings if r.holding.ticker == "TST")
+    assert tst.thesis_broken and tst.thesis_broken[0].startswith("below stop 1e+06")
+    if tst.action != EXIT:  # a Weak score would make it an Exit, with the thesis named
+        assert tst.action == REVIEW
+    assert any(r.startswith("your thesis broke: below stop") for r in tst.reasons)
+    others = [r for r in result.holdings if r.holding.ticker != "TST"]
+    assert not any(r.thesis_broken for r in others)
+
+
+def test_score_driven_actions_are_marked_in_the_table():
+    data = {
+        "preset": "default",
+        "base_currency": "NOK",
+        "summary": {"holdings": 2, "actions": {EXIT: 1, TRIM: 1}},
+        "holdings": [
+            {"ticker": "FAT", "action": TRIM, "from_score": False, "reasons": ["weight"]},
+            {"ticker": "OUT", "action": EXIT, "from_score": True, "reasons": ["Weak 40/100"]},
+        ],
+    }
+    text = render_text(data)
+    assert "EXIT*" in text and "TRIM*" not in text
+    assert "* From the score alone" in text
+    data["holdings"] = data["holdings"][:1]
+    assert "* From the score alone" not in render_text(data)
 
 
 def test_cli_review(review_market, tmp_path):

@@ -242,7 +242,7 @@ def format_portfolio_view(portfolio_stats: dict[str, Any]) -> str:
     for h in portfolio_stats.get("holdings", []):
         sig = h.get("signal", "N/A")
         sc = h.get("score", "N/A")
-        lines.append(f"  {h['ticker']:<8} weight={h['weight']:.1%}  score={sc}  signal={sig}")
+        lines.append(f"  {h['ticker']:<8} weight={h['weight']:.1%}  score={sc}  band={sig}")
     lines.append("")
     return "\n".join(lines)
 

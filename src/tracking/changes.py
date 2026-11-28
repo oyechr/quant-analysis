@@ -3,7 +3,7 @@ What Changed
 
 `quant changes`: rescore the watchlist and holdings (or given tickers),
 record the run in the score history, and compare each ticker with its latest
-row from an earlier day: score and signal, red flags that appeared or
+row from an earlier day: score and band, red flags that appeared or
 cleared, the price move, price against the watchlist target/stop, and
 earnings coming up. Open journal theses are checked against the new rows.
 """
@@ -18,6 +18,7 @@ import pandas as pd
 from ..data_fetcher import DataFetcher
 from ..pipeline import AnalysisOptions, analyze_ticker
 from ..scoring import ScoringConfig
+from ..scoring.bands import BAND_NOTE
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
 from ..vetting.red_flags import find_red_flags
 from ..vetting.render import Section, Table, sections_to_markdown, sections_to_text
@@ -88,7 +89,7 @@ class TickerChange:
         """What is worth a look, most decisive first."""
         notes: list[str] = []
         if self.signal_change:
-            notes.append(f"signal {self.signal_change[0]} -> {self.signal_change[1]}")
+            notes.append(f"band {self.signal_change[0]} -> {self.signal_change[1]}")
         delta = self.score_delta
         if delta is not None and abs(delta) >= SCORE_MOVE:
             old, new = (self.previous or {}).get("score"), (self.current or {}).get("score")
@@ -305,7 +306,7 @@ def build_sections(data: dict[str, Any]) -> list[Section]:
     summary: list[Any] = (
         [
             Table(
-                ["Ticker", "", "Score", "Chg", "Signal", "Price", "Chg %", "Since"],
+                ["Ticker", "", "Score", "Chg", "Band", "Price", "Chg %", "Since"],
                 rows,
                 "llrrlrrl",
             )
@@ -340,6 +341,7 @@ def build_sections(data: dict[str, Any]) -> list[Section]:
         f"Compared with each ticker's latest run before today; moves under "
         f"{SCORE_MOVE:g} points aren't listed."
     )
+    notes.append(BAND_NOTE)
     if moved:
         notes.append(f"Dig in: quant vet {moved[0]['ticker']}")
     sections.append(Section("NOTES", notes))

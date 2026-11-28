@@ -367,3 +367,16 @@ def test_openai_refusal_is_shown(
     _fake_openai(monkeypatch, [chunk])
     assert llm._chat_openai("sys", MESSAGES, "gpt-4.1", api_key="k") == ""
     assert "declined: I can't help with that." in capsys.readouterr().out
+
+
+def test_system_prompt_says_the_score_is_not_a_forecast() -> None:
+    prompt = llm.CHAT_SYSTEM_PROMPT
+    assert "Never present the score, a band" in prompt
+    assert "buy/hold/avoid" not in prompt
+
+
+def test_context_reads_an_old_band_name_as_the_new_one() -> None:
+    context = llm.build_brief_context(
+        {"ticker": "T", "scoring": {"composite_score": 70.0, "signal": "Buy"}}, red_flags=[]
+    )
+    assert "Band: Sound" in context

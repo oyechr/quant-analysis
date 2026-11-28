@@ -89,6 +89,7 @@ quant-analysis/
 |   |   +-- valuation.py             # DCF, reverse DCF, Monte Carlo, DDM, earnings
 |   |   +-- risk.py                  # volatility, ratios, drawdowns, VaR, beta
 |   +-- scoring/
+|   |   +-- bands.py                 # band names (Strong..Poor), old-name mapping, the no-forecast notes
 |   |   +-- config.py                # weights, thresholds, presets
 |   |   +-- dimensions.py            # the four dimension scorers
 |   |   +-- scorer.py                # StockScorer: composite, signal, strengths/concerns
@@ -106,6 +107,7 @@ quant-analysis/
 |   |   +-- exposure.py              # weekly base-currency risk, beta, factor tilts
 |   |   +-- targets.py               # equal-risk-contribution targets, targets.toml
 |   |   +-- rebalance.py             # propose_trades(), accounts, AF tax
+|   |   +-- fit.py                   # portfolio_fit(): a candidate's effect, for vet
 |   |   +-- render.py                # review and rebalance output
 |   +-- screening/
 |   |   +-- universe.py              # index lists, whole exchanges, ticker files, discover picks

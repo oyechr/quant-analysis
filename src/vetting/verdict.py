@@ -2,9 +2,9 @@
 What Would Change the Verdict
 
 - Fair value range: Monte Carlo percentiles, DCF and DDM per-share values.
-- Signal flip prices: the price at which the composite signal would move one
-  band up (e.g. Hold -> Buy) or down, holding everything except price-driven
-  valuation inputs constant.
+- Band flip prices: the price at which the composite score would move one
+  band up (e.g. Mixed -> Sound) or down, holding everything except
+  price-driven valuation inputs constant.
 """
 
 import copy
@@ -12,10 +12,11 @@ from collections.abc import Callable
 from typing import Any
 
 from ..scoring import ScoringConfig, StockScorer
+from ..scoring.bands import BANDS
 from ..scoring.dimensions import is_financial
 from ..utils.financial import finite_float
 
-SIGNAL_BANDS: list[str] = ["Strong Sell", "Sell", "Hold", "Buy", "Strong Buy"]
+SIGNAL_BANDS: list[str] = list(reversed(BANDS))  # worst first: Poor ... Strong
 
 # Search range for flip prices, as multiples of the current price
 _MIN_FACTOR = 0.2

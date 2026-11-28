@@ -39,7 +39,7 @@ from ..data_fetcher import DataFetcher
 from ..pipeline import AnalysisOptions
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
 from ..vetting.vet import LOOK_DEEPER, vet_ticker
-from .exposure import MIN_WEEKS, measure_exposure
+from .exposure import closest_holding, measure_exposure
 from .review import (
     ADD,
     CHECK,
@@ -117,6 +117,9 @@ class Trade:
     reason: str
     tax: float | None = None  # estimated tax on an AF sale (negative: a deductible loss)
     new: bool = False  # a candidate, not a holding
+    # Driven by the score alone (an Exit, an Add, a new name), not by a weight
+    # or limit; see scoring.bands for what the score is and isn't
+    from_score: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -129,6 +132,7 @@ class Trade:
             "reason": self.reason,
             "tax": round(self.tax, 2) if self.tax is not None else None,
             "new": self.new,
+            "from_score": self.from_score,
         }
 
 
@@ -228,7 +232,9 @@ def propose_trades(
         shares[ticker] -= n
         amounts[ticker] -= value
         proposal.proceeds += value
-        proposal.trades += _sell_by_account(r, n, reason, accounts[ticker])
+        for trade in _sell_by_account(r, n, reason, accounts[ticker]):
+            trade.from_score = everything and r.action == EXIT
+            proposal.trades.append(trade)
         return value
 
     def buy(r: HoldingReview, amount: float, reason: str) -> float:
@@ -262,6 +268,8 @@ def propose_trades(
                 buy_account(r),
                 reason,
                 new=r.holding.shares == 0,
+                # Add holdings and new names both rest on a Look deeper verdict
+                from_score=True,
             )
         )
         return value
@@ -491,21 +499,8 @@ def _vet_candidates(
 
 def _moves_with(closes: pd.Series, returns: pd.DataFrame) -> tuple[str, float] | None:
     """The holding a candidate moves with most (weekly correlation >= the threshold)."""
-    weekly = closes.resample("W-FRI").last().pct_change(fill_method=None).rename("_candidate")
-    joined = pd.concat([weekly, returns], axis=1, join="inner")
-    best: tuple[str, float] | None = None
-    for ticker in returns.columns:
-        pair = joined[["_candidate", ticker]].dropna()
-        if len(pair) < MIN_WEEKS:
-            continue
-        corr = float(pair["_candidate"].corr(pair[ticker]))
-        if (
-            math.isfinite(corr)
-            and corr >= REDUNDANT_CORRELATION
-            and (best is None or corr > best[1])
-        ):
-            best = (str(ticker), corr)
-    return best
+    best = closest_holding(closes, returns)
+    return best if best is not None and best[1] >= REDUNDANT_CORRELATION else None
 
 
 def _after_trades(

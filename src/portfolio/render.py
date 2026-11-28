@@ -1,8 +1,9 @@
 """
 Rendering for `quant review`
 
-Leads with the action table (one row per holding), then the portfolio-level
-view, then details for every holding whose action isn't Hold. Works from
+Leads with the action table (one row per holding; Review and Trim first, since
+they don't rest on the score, and score-driven actions marked *), then the
+portfolio-level view, then details for every holding whose action isn't Hold. Works from
 `PortfolioReview.to_dict()` and reuses the vet renderer's layout.
 """
 
@@ -18,6 +19,9 @@ from ..vetting.render import (
 
 REASON_WIDTH = 60
 TOP_PAIRS = 8
+
+# Under a table with score-driven rows (Exit, Add, new names): see scoring.bands
+SCORE_ACTION_NOTE = "* From the score alone: a summary of quality, price and risk, not a forecast."
 
 CAVEATS = [
     "Rule-based suggestions from free Yahoo data, not advice.",
@@ -77,7 +81,7 @@ def _summary_section(data: dict[str, Any]) -> Section:
         rows.append(
             [
                 h["ticker"],
-                h["action"].upper(),
+                h["action"].upper() + ("*" if h.get("from_score") else ""),
                 _share(h.get("weight")),
                 _share(h.get("risk_share")),
                 _share(h.get("target_weight")),
@@ -104,6 +108,8 @@ def _summary_section(data: dict[str, Any]) -> Section:
             "llrrrrrll",
         )
     )
+    if any(h.get("from_score") for h in data.get("holdings") or []):
+        blocks.append(SCORE_ACTION_NOTE)
     return Section(title, blocks)
 
 
@@ -234,7 +240,7 @@ def _details_section(data: dict[str, Any]) -> Section:
         if flip and flip.get("price") is not None:
             word = "at or below" if flip["direction"] == "up" else "at or above"
             blocks.append(
-                f"  Signal turns {flip['signal']} {word} {flip['price']:,.2f} "
+                f"  Band turns {flip['signal']} {word} {flip['price']:,.2f} "
                 f"({_pct(flip.get('change_pct'))})"
             )
         flags = [f for f in h.get("red_flags") or [] if f.get("severity") in ("high", "medium")]
@@ -354,7 +360,7 @@ def _trades_section(data: dict[str, Any]) -> Section:
         return Section("REBALANCE PROPOSAL", blocks)
     rows = [
         [
-            t["side"].upper(),
+            t["side"].upper() + ("*" if t.get("from_score") else ""),
             t["ticker"] + (" (new)" if t.get("new") else ""),
             f"{t['shares']:,.0f}" if float(t["shares"]).is_integer() else f"{t['shares']:,.4f}",
             f"{t['amount']:,.0f}",
@@ -371,6 +377,8 @@ def _trades_section(data: dict[str, Any]) -> Section:
             "llrrlrl",
         )
     )
+    if any(t.get("from_score") for t in trades):
+        blocks.append(SCORE_ACTION_NOTE)
     return Section("REBALANCE PROPOSAL", blocks)
 
 

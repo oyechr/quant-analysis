@@ -5,7 +5,7 @@ from pathlib import Path
 import click
 
 from ..data_fetcher import DataFetcher
-from ..paths import JOURNAL, PORTFOLIO
+from ..paths import PORTFOLIO
 from ..pipeline import AnalysisOptions
 from ..utils.files import atomic_write_text
 from .common import (
@@ -14,6 +14,7 @@ from .common import (
     echo_progress,
     echo_status,
     get_scoring_config,
+    journal_option,
     to_json,
     workers_option,
 )
@@ -32,17 +33,6 @@ def _watchlist_file_option():
 def _watchlist_path(ctx, watchlist_file) -> Path:
     """--file if given, else the `quant --watchlist` choice."""
     return Path(watchlist_file) if watchlist_file else ctx.obj["watchlist_file"]
-
-
-def _journal_file_option():
-    return click.option(
-        "--journal",
-        "journal_file",
-        default=JOURNAL,
-        show_default=True,
-        type=click.Path(dir_okay=False, path_type=Path),
-        help="Decision journal file.",
-    )
 
 
 @click.group()
@@ -136,7 +126,7 @@ def watchlist_ls(ctx):
     type=click.Path(dir_okay=False, path_type=Path),
     help="Holdings to check too (skipped if the file doesn't exist).",
 )
-@_journal_file_option()
+@journal_option()
 @click.option(
     "--save", is_flag=True, help="Also write <output-dir>/_changes/changes_DATE.md and .json."
 )
@@ -163,7 +153,7 @@ def changes(
 
     Rescores each ticker, records it in the score history
     (<output-dir>/_history/scores.csv), and compares it with its latest run
-    from an earlier day: score and signal, red flags that appeared or
+    from an earlier day: score and band, red flags that appeared or
     cleared, the price move, price against the watchlist target/stop, and
     earnings in the next 14 days. Every report/score/vet/screen run also
     feeds the history.
@@ -280,14 +270,14 @@ def _date_type():
 
 
 @click.group()
-@_journal_file_option()
+@journal_option()
 @click.pass_context
 def journal(ctx, journal_file):
     """Record why you buy and sell, and check the theses later.
 
     Each buy or add records a thesis and what would prove it wrong: a stop,
     a minimum score, a review date, or a free-text --exit-if. The score,
-    signal and red flags at the time are saved with it (default preset, the
+    band and red flags at the time are saved with it (default preset, the
     one the daily `quant changes` run uses). `quant changes`
     then checks every open thesis against the latest scores, and
     `journal lookback` shows how each decision did against its benchmark.
@@ -460,8 +450,8 @@ def journal_ls(ctx, show_all, as_json):
     """Open theses, checked against the latest score history.
 
     Uses the scores already recorded (run `quant changes` first for fresh
-    ones). Broken: below the stop, under the minimum score, or a Sell signal or
-    high red flag new since the decision. Check: target or review date
+    ones). Broken: below the stop, under the minimum score, or a Weak or Poor
+    band or high red flag new since the decision. Check: target or review date
     reached, the score down 10+ points since the decision, or no score in a week.
     """
     from ..tracking import check_journal, load_history, load_journal, render_journal
@@ -497,7 +487,7 @@ def journal_lookback(ctx, since, as_json):
     From the close on the decision date to the close when the position was
     sold, or today. A buy or add is a good call when it beat the benchmark,
     a trim or sell when the stock lagged it afterwards. Grouped by the
-    signal at the time, to see whether following it helped.
+    score band at the time, to see whether following it helped.
     """
     import math
     from datetime import date

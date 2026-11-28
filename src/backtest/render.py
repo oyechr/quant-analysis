@@ -26,7 +26,7 @@ SIGNAL_LABELS = {
 CAVEATS = [
     "Fundamental and valuation scores are not tested: Yahoo's statements are restated "
     "and undated, so they can't be used as of a past date. The composite here is the "
-    "technical and risk dimensions only, scored with the preset's Buy/Hold/Sell bands.",
+    "technical and risk dimensions only, put in the preset's score bands (Strong to Poor).",
     "Survivorship bias: the universe is today's constituents, so companies that were "
     "dropped or delisted along the way are missing. This flatters every signal a little.",
     "Trades at the signal day's close with no costs; returns include dividends.",
@@ -113,7 +113,7 @@ def build_sections(data: dict[str, Any]) -> list[Section]:
             )
         sections += [
             Section(
-                "SIGNAL BANDS (price-only composite)",
+                "SCORE BANDS (price-only composite)",
                 [
                     Table(
                         ["Band", "Score", "Share", *horizons],
@@ -122,7 +122,8 @@ def build_sections(data: dict[str, Any]) -> list[Section]:
                     ),
                     "",
                     "Each cell: mean return vs benchmark per month, then the share of",
-                    "ticker-months that beat it. Useful bands rise from Strong Sell to Strong Buy.",
+                    "ticker-months that beat it. Bands that forecast returns would rise from",
+                    "Poor to Strong.",
                 ],
             ),
         ]
@@ -377,7 +378,7 @@ def _result_sections(summary: dict[str, Any], horizons: list[str]) -> list[Secti
     if summary.get("bands"):
         sections.append(
             Section(
-                "SIGNAL BANDS (composite of all four dimensions)",
+                "SCORE BANDS (composite of all four dimensions)",
                 [
                     Table(
                         ["Band", "Score", "Share", *horizons],

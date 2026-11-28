@@ -13,7 +13,7 @@ Each note is the current state, not the story of how it got there. The phase-by-
 | 2, 2b-2d | `quant vet`: red flags, peers, 13F ownership, verdict, currency conversion, the DCF rewrite | 2026-10-22 |
 | 3 | `quant import-portfolio`, `quant review` | 2026-10-22 |
 | 4 | Watchlist, score history, `quant changes` | 2026-10-24 |
-| 5 | Price-only backtest; the signal bands documented as rules of thumb | 2026-10-23 |
+| 5 | Price-only backtest; the score bands documented as rules of thumb | 2026-10-23 |
 | 6, 6b | Cleanup; a correctness review of the decision code (10 fixes) | 2026-10-24 |
 | 7 | Exposure, equal-risk targets, `quant rebalance` | 2026-10-25 |
 | S1 | Daily `changes` task with a notification; the decision journal | 2026-11-05 |
@@ -21,6 +21,8 @@ Each note is the current state, not the story of how it got there. The phase-by-
 | S2 | Snapshot archive, exchange-wide universes | 2026-11-14 |
 | 8a | SEC company facts, statements as of a date (`quant statements`) | 2026-11-14 |
 | 8b, 8c | Fundamentals backtest on the S&P 500 as it was (`quant backtest --fundamentals`), run under the decision rule | 2026-11-15 |
+| 9a | No forecast claims: descriptive bands, score-driven actions marked, broken theses in `review` | 2026-11-28 |
+| 14 | Portfolio fit in `vet` | 2026-11-28 |
 
 ## Data
 
@@ -36,8 +38,10 @@ Each note is the current state, not the story of how it got there. The phase-by-
 
 ## Scoring
 
-- **Composite:** four dimensions (default weights: technical 25%, fundamental 30%, risk 20%, valuation 25%), each a weighted set of sub-scores on 0-100. A dimension with no data is left out; one with under half its inputs counts proportionally less (`coverage_weight`). The signal comes from the score rounded to whole points.
-- **Bands are rules of thumb** (Buy from 65, Hold from 50, Sell from 35). Phase 5 found no edge in the price-only half; the other half is untested until Phase 8. The `SignalThresholds` docstring says so.
+- **Composite:** four dimensions (default weights: technical 25%, fundamental 30%, risk 20%, valuation 25%), each a weighted set of sub-scores on 0-100. A dimension with no data is left out; one with under half its inputs counts proportionally less (`coverage_weight`). The band comes from the score rounded to whole points.
+- **Bands describe the score, not an action** (`scoring/bands.py`): Strong from 80, Sound from 65, Mixed from 50, Weak from 35, Poor below. Neither backtest found that the score or its bands predict returns (Phase 5 on prices, Phase 8 on filings as they were), so no output may claim that a higher score means a higher expected return. `BAND_NOTE` says so wherever a band is shown; `vet` puts `VERDICT_NOTE` under its verdict, and the chat prompt carries the same statement.
+- **Old band names:** until 2026-11 the bands were Strong Buy, Buy, Hold, Sell and Strong Sell. The score history and the journal are not rewritten: `band_name` reads the old names as the new ones when they are loaded, so a `changes` comparison across the rename shows no band change. Internal keys (`signal` in the JSON and the history CSV, `get_signal`, `signal_flips`) keep their names for compatibility; what is shown is "band".
+- **Kelly fraction:** the report shows it as a description of the past year's daily returns, with `KELLY_NOTE`; it is not a position size.
 - **Curves:** every sub-score goes through `dimensions._piecewise` (linear between points, flat beyond), so there are no jumps at a threshold.
 - **Which models apply** is one function, `applicable_quality_models`, shared by the scorer and the red flags: banks and insurers get Piotroski only and skip every cash-flow measure; utilities skip Altman. Altman's original Z is used for industrials, materials and energy, and Z'' for the rest. Beneish is skipped when sales more than tripled, and a partial Beneish (under 5 of 8 inputs) is unscored.
 - **Free cash flow** has one definition, `utils.financial.free_cash_flow` (Yahoo's row, else operating cash flow minus capex).
@@ -57,14 +61,19 @@ Each note is the current state, not the story of how it got there. The phase-by-
 
 - **Red flags** (`vetting/red_flags.py`): one function per rule, each with a test. A share count that jumped once and was otherwise flat is a medium "one-off issuance" (a merger), not high dilution.
 - **Peers:** one rule. `--peers` if given; otherwise Yahoo's industry list, filled from its sector list, limited to companies within 0.1x-10x of the target's size, other listings of the same company dropped. Yahoo's lists are mostly US, so Oslo comparisons want `--peers`.
-- **Verdict:** Pass (a high red flag, or a Sell signal), Look deeper (a Buy signal with at least Medium confidence), otherwise Watch. Reasons are short phrases, most decisive first.
-- **Signal flip prices** come from bisection over a repriced report (`verdict.reprice_report`).
+- **Verdict:** Pass (a high red flag, or a Weak or Poor band), Look deeper (a Sound or Strong band with at least Medium confidence), otherwise Watch. It is triage, what deserves reading time, not a forecast. Reasons are short phrases, most decisive first.
+- **Band flip prices** come from bisection over a repriced report (`verdict.reprice_report`).
+- **Portfolio fit** (`portfolio/fit.py`, shown by `vet` when a portfolio file exists): the holdings are valued from Yahoo info and two years of closes, without vetting each one, so it costs seconds; then `measure_exposure` runs before and after adding `--amount` (default: the median holding's value) as new money. It reports volatility and betas, the diversification ratio, the candidate's risk share, the holding it correlates with most (`exposure.closest_holding`, shared with `rebalance`), its sector, country and currency before and after, and the account (`rebalance.buy_account`).
+  - **Why the diversification ratio** (Σ w_i σ_i / σ_p, from the sample covariance) and not the effective number of risk positions: the latter rose from 1.6 to 2.1 in a test when an exact copy of a holding was added, because it counts one bet split over two tickers as two. The ratio is the same for a copy as for buying more of the original (a test checks this). The sample covariance is used because the shrunk one makes a copy look slightly diversifying.
+  - **A candidate that can't be measured** (under 78 weeks of prices, or a price that stopped before the holdings') gets no before/after risk numbers: its weight would only be dropped from them, and they would read "unchanged". The mix and account lines still show.
 - **13F ownership** reads the `discover` cache; no network.
 
 ## Portfolio
 
 - **Input:** `portfolio/portfolio.csv`, one row per account and instrument, built from Nordnet's holdings exports with `quant import-portfolio` and a name-to-ticker map. Gitignored, like everything under `portfolio/`.
-- **Actions** (`review.decide_action`, a pure function): Check (no data) > Exit (a Sell signal) > Review (a high red flag with a Hold or Buy signal: look into it before selling, because Altman and Beneish have known false positives) > Trim (overweight, or moving with a larger holding at 0.80 correlation or more) > Add (Look deeper and under target) > Hold. A fund is never Exit or Add.
+- **Actions** (`review.decide_action`, a pure function): Check (no data) > Exit (a Weak or Poor band) > Review (a high red flag, or an open journal thesis that broke: look into it before selling, because Altman and Beneish have known false positives and a thesis is your own rule) > Trim (overweight, or moving with a larger holding at 0.80 correlation or more) > Add (Look deeper and under target) > Hold. A fund is never Exit or Add, and Review only through a broken thesis.
+- **Score-driven actions:** Exit and Add rest on the score alone (`SCORE_ACTIONS`, `HoldingReview.from_score`), so the table marks them `*` and lists them after Review and Trim (`ACTION_ORDER`); `rebalance` marks the trades they lead to (`Trade.from_score`). The rules themselves are unchanged; Phase 10's buffer is meant for exactly these.
+- **Journal in `review`:** `review_portfolio(journal=...)` runs `check_journal` on the history plus the run's own rows, so a thesis is judged on today's score; only *broken* reasons count, not *check* warnings.
 - **Exposure** (`exposure.py`): two years of weekly returns in NOK (daily closes in Oslo and New York aren't simultaneous, which understates their correlation), Ledoit-Wolf shrinkage towards constant correlation, risk contributions, beta against OSEBX and ACWI in NOK, and holdings-based factor tilts as weighted medians. A listing with under 78 weeks of history is left out and named.
 - **Targets** (`targets.py`): equal risk contribution over the free holdings, then position and sector caps from `portfolio/targets.toml` (10% and 35% by default), with per-ticker fixed targets and caps. Exits get 0; Review and Check holdings keep their weight.
 - **Rebalance** (`rebalance.propose_trades`, pure, in explicit steps): sell Exits, trim, fit the sector cap, buy Adds, then buy candidates that are Look deeper and don't move with a holding. Whole shares; trades under `min_trade` are dropped; each trade not made is noted with its reason.
@@ -75,9 +84,9 @@ Each note is the current state, not the story of how it got there. The phase-by-
 
 - **Watchlist:** `watchlist.toml`, one table per ticker (thesis, added, target, stop). Gitignored.
 - **Score history:** `data/_history/scores.csv`, one row per date, ticker and preset; written by every command that scores. No row without both a score and a price.
-- **`quant changes`:** rescoring against the latest row from an earlier day: signal changes, a score move of 3 or more, a dimension move of 5 or more, new or cleared red flags, price against target and stop, earnings within 14 days. Without tickers it covers the watchlist, the holdings and the open journal theses.
+- **`quant changes`:** rescoring against the latest row from an earlier day: band changes, a score move of 3 or more, a dimension move of 5 or more, new or cleared red flags, price against target and stop, earnings within 14 days. Without tickers it covers the watchlist, the holdings and the open journal theses.
 - **Daily task:** `scripts/daily.ps1` on weekdays at 07:30 (`changes --save --notify`, then `snapshot`), with a Windows toast only when something is new.
-- **Journal:** `portfolio/journal.toml`, one `[[decision]]` per buy, add, trim or sell, with the score, signal and red flags at the time. A thesis is *broken* below its stop, under its minimum score, or on a Sell signal or high flag that wasn't there at the decision; *check* at its target or review date, or after a 10-point score drop. `journal lookback` compares each decision with its home benchmark.
+- **Journal:** `portfolio/journal.toml`, one `[[decision]]` per buy, add, trim or sell, with the score, band and red flags at the time. A thesis is *broken* below its stop, under its minimum score, or on a Weak or Poor band or high flag that wasn't there at the decision; *check* at its target or review date, or after a 10-point score drop. `journal lookback` compares each decision with its home benchmark.
 
 ## Backtest (price-only)
 
@@ -172,10 +181,10 @@ Each note is the current state, not the story of how it got there. The phase-by-
 
 | Band | Score | Share of rows | 1 month vs benchmark | 12 months vs benchmark |
 |------|-------|---------------|----------------------|------------------------|
-| Buy | 65-80 | 21% | -0.14% [-0.45%, +0.17%] | -3.1% [-5.5%, -0.6%]* |
-| Hold | 50-65 | 67% | -0.13% [-0.36%, +0.11%] | -2.1% [-4.2%, +0.1%] |
-| Sell | 35-50 | 12% | -0.09% [-0.59%, +0.41%] | +0.4% [-4.6%, +5.4%] |
-| Strong Sell | < 35 | 0% | +0.67% [-1.47%, +2.80%] | +1.7% [-16.8%, +20.1%] |
+| Sound (then Buy) | 65-80 | 21% | -0.14% [-0.45%, +0.17%] | -3.1% [-5.5%, -0.6%]* |
+| Mixed (then Hold) | 50-65 | 67% | -0.13% [-0.36%, +0.11%] | -2.1% [-4.2%, +0.1%] |
+| Weak (then Sell) | 35-50 | 12% | -0.09% [-0.59%, +0.41%] | +0.4% [-4.6%, +5.4%] |
+| Poor (then Strong Sell) | < 35 | 0% | +0.67% [-1.47%, +2.80%] | +1.7% [-16.8%, +20.1%] |
 | All |  | 100% | -0.08% [-0.32%, +0.16%] | -1.5% [-3.8%, +0.8%] |
 
 - **What it can see:** the monthly ICs have a standard deviation of 0.07 (Piotroski, net issuance) to 0.18 (momentum), so over 167 months an IC of about 0.016 to 0.04 is the smallest that would be found four times in five. Smaller premia would look like this table.

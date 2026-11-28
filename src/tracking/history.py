@@ -5,7 +5,8 @@ Every scoring run (`report`, `score`, `vet`, `screen` stage 2, `changes`)
 appends one row per ticker to `<data>/_history/scores.csv`, keeping one row
 per ticker, preset and day (the latest run that day wins). `flags` lists every
 red flag's title, `high_flags` the high-severity ones (rows from before
-2026-11 have none recorded).
+2026-11 have none recorded). `signal` is the score's band (scoring.bands);
+older rows' Buy/Hold/Sell names are read as the new ones.
 
 The score recorded is the composite with the standard valuation cutoffs.
 `vet` also rescales P/E against peers, but that score isn't stored, so rows
@@ -19,6 +20,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from ..scoring.bands import band_name
 from ..scoring.scorer import ScoringResult
 from ..utils.files import atomic_write
 from ..vetting.red_flags import RedFlag
@@ -172,4 +174,6 @@ def _parse(raw: dict[str, str], path: Path, line: int) -> Row | None:
     if not (row["date"] and row["ticker"] and row["preset"]):
         logger.warning(f"{path}, line {line}: no date, ticker or preset; row skipped")
         return None
+    # Rows before 2026-11 have the old band names (Buy, Hold, ...)
+    row["signal"] = band_name(row["signal"])
     return row

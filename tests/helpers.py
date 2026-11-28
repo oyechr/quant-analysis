@@ -186,7 +186,7 @@ def mock_report_data(ticker: str = "AAPL") -> dict:
     }
 
 
-def make_scoring(ticker="AAPL", score=60.0, signal="Hold", valuation=50.0, preset="default"):
+def make_scoring(ticker="AAPL", score=60.0, signal="Mixed", valuation=50.0, preset="default"):
     return ScoringResult(
         ticker=ticker,
         composite_score=score,

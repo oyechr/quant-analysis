@@ -66,7 +66,7 @@ def _make_scoring_result(ticker: str, score: float = 70.0) -> ScoringResult:
     return ScoringResult(
         ticker=ticker,
         composite_score=score,
-        signal="Buy",
+        signal="Sound",
         confidence="High",
         confidence_score=0.80,
         technical=DimensionResult(dimension="technical", score=65.0, data_coverage=0.9),
@@ -371,8 +371,8 @@ class TestFormatters:
     def _sample_df(self):
         return pd.DataFrame(
             {
-                "AAPL": {"Score": 72.5, "Signal": "Buy"},
-                "MSFT": {"Score": 68.0, "Signal": "Hold"},
+                "AAPL": {"Score": 72.5, "Signal": "Sound"},
+                "MSFT": {"Score": 68.0, "Signal": "Mixed"},
             }
         )
 
@@ -391,12 +391,12 @@ class TestFormatters:
             {
                 "weighted_composite_score": 61.2,
                 "weighted_beta": None,
-                "holdings": [{"ticker": "AAPL", "weight": 0.6, "score": 62, "signal": "Hold"}],
+                "holdings": [{"ticker": "AAPL", "weight": 0.6, "score": 62, "signal": "Mixed"}],
             }
         )
         assert "Weighted Score: 61.2" in output
         assert "Weighted Beta:  N/A" in output
-        assert "AAPL     weight=60.0%  score=62  signal=Hold" in output
+        assert "AAPL     weight=60.0%  score=62  band=Mixed" in output
 
     def test_format_markdown(self):
         output = format_comparison_markdown(self._sample_df(), title="Test")
@@ -469,7 +469,7 @@ class TestWeeklyCorrelation:
 class TestCoveredWeights:
     def _comparator(self) -> MagicMock:
         comparator = MagicMock()
-        comparator._scores = {"A": MagicMock(composite_score=80.0, signal="Buy")}
+        comparator._scores = {"A": MagicMock(composite_score=80.0, signal="Sound")}
         comparator._reports = {"A": {"info": {"beta": 1.2}}, "B": {"info": {}}}
         comparator.correlation_matrix.return_value = pd.DataFrame()
         return comparator

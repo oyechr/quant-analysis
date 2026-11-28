@@ -959,7 +959,7 @@ def test_chat_context_reads_valuation_model_fields():
 # ============================================================
 
 
-def _vet_data(signal="Hold", confidence="High", flags=(), cheapness=(), rs=None, actions=()):
+def _vet_data(signal="Mixed", confidence="High", flags=(), cheapness=(), rs=None, actions=()):
     from src.vetting.vet import summarize_verdict
 
     data = {
@@ -971,20 +971,20 @@ def _vet_data(signal="Hold", confidence="High", flags=(), cheapness=(), rs=None,
         },
         "signals": {"relative_strength": {"rs_rating": rs}} if rs is not None else {},
         "fund_activity": {"positions": [{"action": a} for a in actions]},
-        "signal_flips": {"up": {"signal": "Buy", "price": 90.0, "change_pct": -10.0}},
+        "signal_flips": {"up": {"signal": "Sound", "price": 90.0, "change_pct": -10.0}},
     }
     return summarize_verdict(data)
 
 
 class TestVerdictSummary:
     def test_buy_with_confidence_is_look_deeper(self):
-        assert _vet_data(signal="Buy")["call"] == "Look deeper"
+        assert _vet_data(signal="Sound")["call"] == "Look deeper"
 
     def test_buy_with_low_confidence_is_watch(self):
-        assert _vet_data(signal="Buy", confidence="Low")["call"] == "Watch"
+        assert _vet_data(signal="Sound", confidence="Low")["call"] == "Watch"
 
     def test_high_red_flag_is_pass_even_on_buy(self):
-        verdict = _vet_data(signal="Strong Buy", flags=("high", "low"))
+        verdict = _vet_data(signal="Strong", flags=("high", "low"))
         assert verdict["call"] == "Pass"
         assert "red flag: flag high" in verdict["reasons"]
 
@@ -994,7 +994,7 @@ class TestVerdictSummary:
         assert "no red flags (data notes only)" in _vet_data(flags=("low",))["reasons"]
 
     def test_sell_is_pass(self):
-        assert _vet_data(signal="Sell")["call"] == "Pass"
+        assert _vet_data(signal="Weak")["call"] == "Pass"
 
     def test_hold_is_watch(self):
         assert _vet_data()["call"] == "Watch"
@@ -1004,7 +1004,7 @@ class TestVerdictSummary:
         assert "cheap vs 4 peers" in verdict["reasons"]
         assert "strong momentum (RS 85)" in verdict["reasons"]
         assert "tracked funds: 2 buying, 1 selling" in verdict["reasons"]
-        assert verdict["flip"]["signal"] == "Buy"
+        assert verdict["flip"]["signal"] == "Sound"
 
     def test_expensive_vs_peers(self):
         assert "expensive vs 4 peers" in _vet_data(cheapness=(10, 20))["reasons"]
@@ -1023,7 +1023,7 @@ class TestVerdictSummary:
 
         from src.vetting.vet import summarize_verdict
 
-        data = {"header": {"signal": "Hold", "score": 55.0}, "next_earnings": earnings}
+        data = {"header": {"signal": "Mixed", "score": 55.0}, "next_earnings": earnings}
         reasons = summarize_verdict(data, today=datetime(2026, 3, 10, 15, 30))["reasons"]
         earnings_reasons = [r for r in reasons if r.startswith("earnings in")]
         assert earnings_reasons == ([reason] if reason else [])
@@ -1070,5 +1070,6 @@ def test_brief_render_is_verdict_and_next_steps(vet_market):
     full = render_text(data)
 
     assert "VERDICT:" in brief and "NEXT STEPS" in brief
+    assert "Triage, not a forecast" in brief  # under the verdict, brief or not
     assert "PEER VALUATION" not in brief
     assert full.index("VERDICT:") < full.index("RED FLAGS")

@@ -20,11 +20,12 @@ benchmark.
     review_by = 2027-05-01
     preset = "default"
     score = 62.0
-    signal = "Hold"
+    signal = "Mixed"
     currency = "NOK"
     flags = ["Weak interest coverage"]
 
-Prices are in the listing currency. preset, score, signal, currency and
+Prices are in the listing currency. preset, score, signal (the score's band;
+entries before 2026-11 say Buy/Hold/Sell, read as the new names), currency and
 flags (every red flag's title) are a snapshot of the score history at the
 decision. A sell sets `closed` on the ticker's open buys and adds. The file
 is meant to be editable by hand; `quant journal add` rewrites it in the same
@@ -44,6 +45,7 @@ from typing import Any
 import pandas as pd
 
 from ..paths import JOURNAL
+from ..scoring.bands import LOW_BANDS, band_name
 from ..utils.files import atomic_write_text
 from ..utils.financial import trading_dates
 from ..vetting.render import Section, Table, sections_to_text
@@ -54,7 +56,6 @@ DEFAULT_JOURNAL = JOURNAL
 ACTIONS = ("buy", "add", "trim", "sell")
 OPENING = ("buy", "add")  # actions that carry a thesis to check
 
-SELL_SIGNALS = ("Sell", "Strong Sell")
 THESIS_SCORE_DROP = 10.0  # composite points lost since the decision worth a recheck
 STALE_DAYS = 7  # a latest score older than this is flagged
 SNAPSHOT_MAX_DAYS = 7  # a backdated decision takes a history row at most this old
@@ -157,7 +158,7 @@ def load_journal(path: Path) -> list[Decision]:
                 review_by=_date(entry.get("review_by")),
                 preset=_text(entry.get("preset")),
                 score=_number(entry.get("score")),
-                signal=_text(entry.get("signal")),
+                signal=band_name(_text(entry.get("signal"))),
                 currency=_text(entry.get("currency")),
                 # high_flags: the key in the first entries (2026-11-04)
                 flags=[str(t) for t in entry.get("flags") or entry.get("high_flags") or []],
@@ -261,8 +262,8 @@ def check_thesis(
     """
     (broken, warnings) for an open buy or add.
 
-    Broken: below the stop, score under the minimum, or a Sell signal or high
-    red flag that wasn't there at the decision. Worth a recheck: target
+    Broken: below the stop, score under the minimum, or a Weak or Poor band or
+    a high red flag that wasn't there at the decision. Worth a recheck: target
     reached, review date reached, the score down THESIS_SCORE_DROP points
     since the decision, or no recent score.
     """
@@ -276,8 +277,8 @@ def check_thesis(
         broken.append(f"below stop {decision.stop:g} (price {price:,.2f})")
     if score is not None and decision.min_score is not None and score < decision.min_score:
         broken.append(f"score {score:.0f} under the minimum {decision.min_score:g}")
-    if signal in SELL_SIGNALS and decision.signal not in SELL_SIGNALS:
-        broken.append(f"signal {decision.signal or '?'} -> {signal}")
+    if signal in LOW_BANDS and decision.signal not in LOW_BANDS:
+        broken.append(f"band {decision.signal or '?'} -> {signal}")
     broken += [
         f"new high red flag: {t}"
         for t in flag_titles(current, "high_flags")
@@ -417,7 +418,7 @@ def look_back(
 
 
 def summarize_outcomes(outcomes: Sequence[Outcome]) -> list[dict[str, Any]]:
-    """Per signal at the decision: count, average excess return, share of good calls."""
+    """Per band at the decision: count, average excess return, share of good calls."""
     groups: dict[str, list[Outcome]] = {}
     for o in outcomes:
         if o.excess is not None:
@@ -544,7 +545,7 @@ def render_look_back(outcomes: Sequence[Outcome]) -> str:
         ]
         for g in summarize_outcomes(outcomes)
     ]
-    headers = ["Date", "Action", "Ticker", "Signal", "To", "Return", "Bench", "Bench ret"]
+    headers = ["Date", "Action", "Ticker", "Band", "To", "Return", "Bench", "Bench ret"]
     sections = [
         Section(
             f"LOOK-BACK  ({len(outcomes)} decisions)",
@@ -556,7 +557,7 @@ def render_look_back(outcomes: Sequence[Outcome]) -> str:
     if summary:
         sections.append(
             Section(
-                "BY SIGNAL AT THE TIME",
+                "BY BAND AT THE TIME",
                 [Table(["Decisions", "Count", "Avg excess", "Good calls"], summary, "lrrr")],
             )
         )

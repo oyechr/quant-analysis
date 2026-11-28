@@ -139,7 +139,7 @@ class TickerComparator:
         for ticker, result in self._scores.items():
             rows[ticker] = {
                 "Composite Score": round(result.composite_score, 1),
-                "Signal": result.signal,
+                "Band": result.signal,
                 "Confidence": result.confidence,
                 "Technical": round(result.technical.score, 1) if result.technical else None,
                 "Fundamental": round(result.fundamental.score, 1) if result.fundamental else None,

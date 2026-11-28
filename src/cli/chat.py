@@ -119,8 +119,9 @@ def chat(ctx, ticker, model, no_intro, debug_context):
 
     if not no_intro:
         intro = (
-            "Give me a concise investment brief: company snapshot, score interpretation, "
-            "top 2-3 strengths, top 2-3 risks, valuation assessment, and a buy/hold/avoid conclusion."
+            "Give me a concise investment brief: company snapshot, what the score reflects, "
+            "top 2-3 strengths, top 2-3 risks, valuation assessment, and what would have to be "
+            "true for the stock to be worth owning, and what would prove that wrong."
         )
         click.echo("  Assistant:\n")
         try:

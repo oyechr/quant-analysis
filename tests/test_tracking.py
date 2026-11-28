@@ -194,6 +194,24 @@ class TestHistory:
         assert record_scores([None], str(tmp_path)) is None
         assert not history_path(str(tmp_path)).exists()
 
+    def test_old_band_names_are_read_as_the_new_ones(self, tmp_path):
+        old = {"Strong Buy": "Strong", "Buy": "Sound", "Hold": "Mixed", "Sell": "Weak"}
+        rows = [
+            history_row(make_report(10.0, "NOK"), make_scoring(ticker=f"T{i}"), "x", [], DAY1)
+            for i in range(len(old))
+        ]
+        for row, name in zip(rows, old, strict=True):
+            row["signal"] = name
+        record_scores(rows, str(tmp_path))
+        assert [r["signal"] for r in load_history(str(tmp_path))] == list(old.values())
+
+    def test_a_band_change_across_the_rename_is_not_a_change(self, tmp_path):
+        previous = _row(DAY1, score=58, signal="Hold")
+        record_scores([previous], str(tmp_path))
+        (loaded,) = load_history(str(tmp_path))
+        change = TickerChange("AAPL", DAY2, current=_row(DAY2, score=59), previous=loaded)
+        assert change.signal_change is None
+
 
 # ==================== Changes ====================
 
@@ -210,20 +228,20 @@ class TestTickerChange:
         )
 
     def test_deltas_signal_and_flags(self):
-        previous = _row(DAY1, score=58, signal="Hold", valuation=45, price=100)
+        previous = _row(DAY1, score=58, signal="Mixed", valuation=45, price=100)
         previous["flags"] = "Low score confidence | Stale data"
-        current = _row(DAY2, score=66, signal="Buy", valuation=60, price=110)
+        current = _row(DAY2, score=66, signal="Sound", valuation=60, price=110)
         current["flags"] = "Stale data | Share count dilution"
 
         change = self._change(previous, current)
 
         assert change.score_delta == 8
         assert change.price_change_pct == pytest.approx(10.0)
-        assert change.signal_change == ("Hold", "Buy")
+        assert change.signal_change == ("Mixed", "Sound")
         assert change.new_flags == ["Share count dilution"]
         assert change.resolved_flags == ["Low score confidence"]
         assert change.notes() == [
-            "signal Hold -> Buy",
+            "band Mixed -> Sound",
             "score 58 -> 66 (+8)",
             "dimensions: valuation +15",
             "new red flag: Share count dilution",
@@ -272,7 +290,7 @@ class TestTrackChanges:
         rows = load_history(data_dir)
         for row in rows:
             if row["ticker"] == "AAPL":
-                row.update(score=row["score"] - 10, signal="Strong Sell", flags="Stale data")
+                row.update(score=row["score"] - 10, signal="Poor", flags="Stale data")
         history_path(data_dir).unlink()
         record_scores(rows, data_dir)
 
@@ -289,7 +307,7 @@ class TestTrackChanges:
         aapl, msft, bad = second.changes  # moved first, quiet next, failures last
         assert aapl.ticker == "AAPL" and msft.ticker == "MSFT" and bad.ticker == "BAD"
         assert aapl.score_delta == pytest.approx(10)
-        assert aapl.signal_change[0] == "Strong Sell"
+        assert aapl.signal_change[0] == "Poor"
         assert "red flag cleared: Stale data" in aapl.notes()
         assert msft.score_delta == 0 and msft.notes() == []
         assert bad.error
@@ -328,10 +346,10 @@ class TestCli:
         assert out.exit_code == 0, out.output
         assert "Added AAPL" in out.output
 
-        record_scores([_row(DAY1, score=61, signal="Hold")], str(tmp_path))
+        record_scores([_row(DAY1, score=61, signal="Mixed")], str(tmp_path))
         out = runner.invoke(cli, ["--output-dir", str(tmp_path), "watchlist", "--file", path, "ls"])
         assert out.exit_code == 0, out.output
-        assert "61 Hold" in out.output and "300" in out.output
+        assert "61 Mixed" in out.output and "300" in out.output
 
         out = runner.invoke(cli, ["watchlist", "--file", path, "rm", "AAPL", "MSFT"])
         assert "Removed AAPL" in out.output and "Not on the watchlist: MSFT" in out.output
@@ -388,10 +406,10 @@ class TestCli:
 def test_chat_context_includes_score_history():
     from src.llm import build_brief_context
 
-    row = _row(DAY1, score=58, signal="Hold")
+    row = _row(DAY1, score=58, signal="Mixed")
     row["flags"] = "Share count dilution"
 
     context = build_brief_context({"ticker": "AAPL", "info": {}}, red_flags=[], score_history=[row])
 
     assert "SCORE HISTORY" in context
-    assert "2026-10-20 [default]: 58.0 Hold" in context and "Share count dilution" in context
+    assert "2026-10-20 [default]: 58.0 Mixed" in context and "Share count dilution" in context

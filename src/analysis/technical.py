@@ -422,9 +422,9 @@ class TechnicalAnalyzer:
         if "RSI" in self.df.columns and not pd.isna(latest["RSI"]):
             rsi = latest["RSI"]
             if rsi > 70:
-                signals["RSI"] = "Overbought (>70) - potential sell signal"
+                signals["RSI"] = "Overbought (>70)"
             elif rsi < 30:
-                signals["RSI"] = "Oversold (<30) - potential buy signal"
+                signals["RSI"] = "Oversold (<30)"
             else:
                 signals["RSI"] = f"Neutral ({rsi:.1f})"
 
@@ -438,10 +438,10 @@ class TechnicalAnalyzer:
             if not pd.isna(macd) and not pd.isna(macd_signal):
                 # Bullish crossover
                 if prev_macd < prev_signal and macd > macd_signal:
-                    signals["MACD"] = "Bullish crossover - buy signal"
+                    signals["MACD"] = "Bullish crossover"
                 # Bearish crossover
                 elif prev_macd > prev_signal and macd < macd_signal:
-                    signals["MACD"] = "Bearish crossover - sell signal"
+                    signals["MACD"] = "Bearish crossover"
                 elif macd > macd_signal:
                     signals["MACD"] = "Bullish"
                 else:

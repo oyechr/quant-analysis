@@ -128,27 +128,27 @@ class TestScoringConfig:
 
     def test_signal_thresholds(self):
         config = ScoringConfig()
-        assert config.get_signal(90.0) == "Strong Buy"
-        assert config.get_signal(70.0) == "Buy"
-        assert config.get_signal(55.0) == "Hold"
-        assert config.get_signal(40.0) == "Sell"
-        assert config.get_signal(20.0) == "Strong Sell"
+        assert config.get_signal(90.0) == "Strong"
+        assert config.get_signal(70.0) == "Sound"
+        assert config.get_signal(55.0) == "Mixed"
+        assert config.get_signal(40.0) == "Weak"
+        assert config.get_signal(20.0) == "Poor"
 
     def test_signal_boundary_strong_buy(self):
         config = ScoringConfig()
-        assert config.get_signal(80.0) == "Strong Buy"
+        assert config.get_signal(80.0) == "Strong"
 
     def test_signal_boundary_buy(self):
         config = ScoringConfig()
-        assert config.get_signal(65.0) == "Buy"
+        assert config.get_signal(65.0) == "Sound"
 
     def test_signal_boundary_hold(self):
         config = ScoringConfig()
-        assert config.get_signal(50.0) == "Hold"
+        assert config.get_signal(50.0) == "Mixed"
 
     def test_signal_boundary_sell(self):
         config = ScoringConfig()
-        assert config.get_signal(35.0) == "Sell"
+        assert config.get_signal(35.0) == "Weak"
 
     def test_value_investor_preset(self):
         config = ScoringConfig.value_investor()
@@ -764,7 +764,7 @@ class TestStockScorer:
         scorer = StockScorer()
         result = scorer.score(report)
         assert 0 <= result.composite_score <= 100
-        assert result.signal in ["Strong Buy", "Buy", "Hold", "Sell", "Strong Sell"]
+        assert result.signal in ["Strong", "Sound", "Mixed", "Weak", "Poor"]
         assert result.confidence in ["High", "Medium", "Low"]
         assert result.ticker == "AAPL"
 
@@ -1124,7 +1124,7 @@ def test_a_dimension_scorer_error_is_recorded(monkeypatch):
 
 @pytest.mark.parametrize(
     ("raw", "stored", "signal"),
-    [(64.96, 65.0, "Buy"), (64.5, 64.5, "Hold"), (64.4, 64.4, "Hold"), (34.6, 34.6, "Sell")],
+    [(64.96, 65.0, "Sound"), (64.5, 64.5, "Mixed"), (64.4, 64.4, "Mixed"), (34.6, 34.6, "Weak")],
 )
 def test_signal_comes_from_the_score_as_shown(monkeypatch, raw, stored, signal):
     # 64.96 used to read "Hold 65": the signal came from the unrounded score.

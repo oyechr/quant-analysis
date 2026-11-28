@@ -42,7 +42,7 @@ DAY1 = date(2026, 10, 20)
 DAY2 = date(2026, 10, 22)
 
 
-def _row(day=DAY2, ticker="AAPL", score=60.0, signal="Hold", price=100.0, flags=()):
+def _row(day=DAY2, ticker="AAPL", score=60.0, signal="Mixed", price=100.0, flags=()):
     return history_row(
         make_report(price, "USD"),
         make_scoring(ticker=ticker, score=score, signal=signal),
@@ -110,6 +110,17 @@ class TestJournalFile:
         add_decision(path, Decision("AAPL", DAY2, "sell"))  # compares the dates
         assert load_journal(path)[0].closed == DAY2
 
+    def test_old_band_names_are_read_as_the_new_ones(self, tmp_path):
+        path = tmp_path / "journal.toml"
+        path.write_text(
+            '[[decision]]\ndate = 2026-10-20\nticker = "AAPL"\naction = "buy"\n'
+            'signal = "Hold"\n\n'
+            '[[decision]]\ndate = 2026-10-21\nticker = "MSFT"\naction = "buy"\n'
+            'signal = "Strong Buy"\n',
+            encoding="utf-8",
+        )
+        assert [d.signal for d in load_journal(path)] == ["Mixed", "Strong"]
+
     def test_hand_written_entry(self, tmp_path):
         path = tmp_path / "journal.toml"
         path.write_text(
@@ -161,7 +172,7 @@ class TestCheckThesis:
         decision.take_snapshot(_row(DAY1, flags=[make_flag("Share count dilution", "high")]))
         current = _row(
             score=40,
-            signal="Sell",
+            signal="Weak",
             price=90,
             flags=[
                 make_flag("Share count dilution", "high"),
@@ -175,14 +186,14 @@ class TestCheckThesis:
         assert broken == [
             "below stop 95 (price 90.00)",
             "score 40 under the minimum 55",
-            "signal Hold -> Sell",
+            "band Mixed -> Weak",
             "new high red flag: Altman Z-Score in distress zone",
         ]
 
-    def test_sell_signal_at_the_decision_is_known(self):
+    def test_low_band_at_the_decision_is_known(self):
         decision = _buy()
-        decision.take_snapshot(_row(DAY1, score=45, signal="Sell"))
-        assert check_thesis(decision, _row(score=44, signal="Strong Sell"), DAY2) == ([], [])
+        decision.take_snapshot(_row(DAY1, score=45, signal="Weak"))
+        assert check_thesis(decision, _row(score=44, signal="Poor"), DAY2) == ([], [])
 
     def test_warnings(self):
         decision = _buy(target=110, review_by=DAY2)
@@ -300,11 +311,11 @@ class TestLookBack:
         decisions = [
             _buy(closed=date(2026, 10, 21)),
             _buy(ticker="MSFT"),
-            Decision("MSFT", DAY1, "sell", signal="Sell"),
+            Decision("MSFT", DAY1, "sell", signal="Weak"),
             Decision("AAPL", date(2026, 9, 1), "buy"),
         ]
         for d in decisions[:2]:
-            d.signal = "Buy"
+            d.signal = "Sound"
 
         outcomes = look_back(
             decisions, prices.get, lambda t: "^GSPC", today=DAY2, since=date(2026, 10, 1)
@@ -316,12 +327,12 @@ class TestLookBack:
         assert msft_buy.excess == pytest.approx(-30) and msft_buy.good_call is False
         assert msft_sell.good_call is True  # it fell after the sale
         summary = {g["group"]: g for g in summarize_outcomes(outcomes)}
-        assert summary["buy/add, Buy"]["count"] == 2
-        assert summary["buy/add, Buy"]["good_calls"] == 0.5
-        assert summary["trim/sell, Sell"]["mean_excess"] == pytest.approx(-30)
+        assert summary["buy/add, Sound"]["count"] == 2
+        assert summary["buy/add, Sound"]["good_calls"] == 0.5
+        assert summary["trim/sell, Weak"]["mean_excess"] == pytest.approx(-30)
 
         text = render_look_back(outcomes)
-        assert "BY SIGNAL AT THE TIME" in text and "+15.0%" in text
+        assert "BY BAND AT THE TIME" in text and "+15.0%" in text
 
     def test_missing_prices(self):
         outcome = Outcome(_buy(), DAY2, "^GSPC", None, 5.0)

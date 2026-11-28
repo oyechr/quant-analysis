@@ -13,6 +13,7 @@ from typing import Any
 
 from ..analysis.fundamental import altman_zones
 from ..markets import benchmark_name
+from ..scoring.bands import BAND_NOTE, KELLY_NOTE
 from ..scoring.scorer import ScoringResult
 from ..utils.report import (
     CALMAR_LADDER,
@@ -122,6 +123,7 @@ def _score_section(result: ScoringResult | None) -> Lines:
         return []
     md = _rule(f"Composite Score: {result.composite_score:.0f}/100 — {result.signal}")
     md += [f"**Confidence:** {result.confidence} ({result.confidence_score:.0%})", ""]
+    md += [f"> {BAND_NOTE}", ""]
 
     rows = []
     for dim in (result.technical, result.fundamental, result.risk, result.valuation):
@@ -556,18 +558,23 @@ def _kelly_lines(kelly: dict[str, Any]) -> Lines:
     if not kelly:
         return []
     md = [
-        "### Position Sizing (Kelly Criterion)",
+        "### Kelly Fraction (from past daily returns)",
         "",
         f"- Win rate: {kelly.get('win_rate', 0):.0%} of days positive",
         f"- Payoff ratio: {kelly.get('payoff_ratio', 0):.2f}x (avg win / avg loss)",
     ]
     if kelly.get("kelly_pct", 0) > 0:
         md.append(
-            f"- **Recommended allocation (half-Kelly): {kelly.get('half_kelly_pct', 0):.1f}% of portfolio**"
+            f"- Kelly fraction {kelly.get('kelly_pct', 0):.1f}%, half-Kelly "
+            f"{kelly.get('half_kelly_pct', 0):.1f}%"
         )
     else:
-        md.append("- Kelly is negative — no statistical edge for position sizing")
-    md += [f"- Assessment: {kelly.get('description', '')}", ""]
+        md.append("- Kelly fraction negative: the past period lost more than it won")
+    md += [
+        "",
+        f"> {KELLY_NOTE}",
+        "",
+    ]
     return md
 
 
