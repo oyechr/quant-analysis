@@ -25,9 +25,13 @@ from src.portfolio import (
 )
 from src.portfolio.rebalance import AF_TAX_RATE, BUY, SELL, buy_account
 from src.portfolio.review import ADD, CHECK, EXIT, HOLD, REVIEW, TRIM, AccountPosition
-from src.portfolio.targets import TickerTarget
+from src.portfolio.targets import Costs, TickerTarget
 
 LOOSE = {"max_position": 1.0, "max_sector": 1.0, "min_trade": 0.0, "max_new": 3}
+# The step tests check exact amounts; costs have tests of their own
+FREE = Costs(
+    home_min=0.0, home_rate=0.0, foreign_min=0.0, foreign_rate=0.0, fx_rate=0.0, max_share=1.0
+)
 
 
 def _r(
@@ -80,8 +84,8 @@ def _candidate(ticker, score, call="Look deeper", price=50.0, **kwargs):
     return c
 
 
-def _propose(holdings, candidates=(), cash=0.0, **limits):
-    settings = TargetSettings(limits=Limits(**{**LOOSE, **limits}))
+def _propose(holdings, candidates=(), cash=0.0, costs=None, **limits):
+    settings = TargetSettings(limits=Limits(**{**LOOSE, **limits}), costs=costs or FREE)
     return propose_trades(list(holdings), list(candidates), settings, cash)
 
 
@@ -177,7 +181,7 @@ class TestSteps:
         assert "above the 40% position limit" in _trades(p)["BIG"].reason
 
     def test_a_tickers_own_cap_wins(self):
-        settings = TargetSettings(limits=Limits(**LOOSE))
+        settings = TargetSettings(limits=Limits(**LOOSE), costs=FREE)
         settings.tickers["BIG"] = TickerTarget(max=0.3)
         p = propose_trades([_r("BIG", value=5000.0), _r("A", value=5000.0)], [], settings)
         assert _trades(p)["BIG"].amount == 2000.0

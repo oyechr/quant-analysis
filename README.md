@@ -274,10 +274,11 @@ quant review --config value --save     # also writes portfolio/review.json + rev
 | Review | A high-severity red flag, or an open journal thesis that broke (below its stop, under its minimum score, a new high red flag), when the band isn't Weak or Poor. Altman and Beneish have known false positives, so for a stock you own the flag means "look into it", not "sell" |
 | Trim | The weight is at least 1.5x its target and 2+ points above it, or the holding moves with a larger one (weekly correlation of 0.80 or more) |
 | Exit* | A Weak or Poor band |
-| Add* | `vet` says Look deeper, the weight is below target, and it doesn't overlap a larger holding |
+| Add* | `vet` says Look deeper, the weight is at most its target / 1.5 and 2+ points below it, and it doesn't overlap a larger holding |
 | Hold | Everything else. Funds are only ever Trim or Hold, or Review when a thesis on them broke |
 | Check | No price data, usually a wrong ticker in `portfolio/tickers.csv` |
 
+- **The no-trade band** is the same on both sides: Trim at 1.5x the target and 2+ points over, Add at the target / 1.5 and 2+ points under. A weight inside it is left alone, so being a little off target doesn't cost a trade.
 - **What rests on the score:** Exit and Add come from the score alone, so they are marked `*` in the table (and in `rebalance`'s trades). The score summarizes quality, price and risk and was not found to predict returns, so weigh a starred action below a red flag, a weight off target, or your own thesis. Those come first in the table.
 - **The journal:** `review` reads `portfolio/journal.toml` (`--journal` for another file) and checks each open thesis the way `quant journal ls` does.
 
@@ -299,7 +300,7 @@ Runs `review`, then turns its actions into trades, in this order:
 4. If a sector is above its limit, sell its lowest-scoring stocks.
 5. Buy Add holdings up to their target, with `--cash` plus what the sales raised.
 6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper and that don't move with a holding: best score first, at most `max_new`, each at the median target weight.
-7. Round to whole shares and drop trades under `min_trade` (Exits are kept).
+7. Round to whole shares and drop trades under `min_trade`, or whose estimated cost is above `max_share` of the trade (1% by default). Exits are always kept.
 
 ```bash
 quant rebalance                                       # trades from the review alone
@@ -316,7 +317,8 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
   - Sales come from ASK first, where gains are tax-free.
   - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible against gains at the same rate.
   - ASK only takes shares in EEA companies, so buys are marked "ASK or AF" or "AF only (not EEA)".
-- **Not included:** trading costs and spreads.
+- **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). A sale split over ASK and AF is two trades and pays two commissions.
+- **Not included:** spreads.
 
 ### Track
 
@@ -336,7 +338,7 @@ The list lives in `watchlist.toml` (`quant --watchlist FILE ...` for another fil
 
 Rescores the watchlist, your holdings (`portfolio/portfolio.csv`, marked "held") and the tickers with an open journal thesis, or only the tickers given. Each one is compared with its last run from an earlier day, on the same preset. Tickers with something worth a look come first:
 
-- a band change, or a score move of 3+ points (with the dimensions that moved 5+);
+- a band change, or a score move of 3+ points (with the dimensions that moved 5+). A band changes only when the score passes its edge by 3 points (see [Composite score](#composite-score)), so a score wavering around 65 doesn't flip it daily;
 - red flags that appeared or cleared;
 - a price within 5% of, or past, the target or stop;
 - earnings in the next 14 days.
@@ -521,7 +523,9 @@ Each ticker gets a score from 0 to 100, built from four dimensions, weighted by 
 
 **Confidence:** High (75%+), Medium (50%+) or Low. It's 40% from how many of the four dimensions have data, and 60% from their average data coverage (the `[N% data]` next to each dimension). `vet` says Look deeper only with at least Medium confidence.
 
-**Bands:** Strong is 80+, Sound 65-80, Mixed 50-65, Weak 35-50, and Poor below 35. A band describes the score, not what the stock will do. Until November 2026 they were called Strong Buy, Buy, Hold, Sell and Strong Sell; older rows in the score history and the journal are read under the new names.
+**Bands:** Strong is 80+, Sound 65-80, Mixed 50-65, Weak 35-50, and Poor below 35. A band describes the score, not what the stock will do.
+
+**The buffer:** once a ticker has a band in the score history, it keeps it until the score passes the band's edge by 3 points: a Sound stock turns Mixed below 62, not below 65, and a Mixed one turns Sound at 68. The band is the one recorded on the latest earlier day, so several runs in one day agree. When a band is kept for a score outside its range, `vet` and `report` say so ("Sound kept: it turns Mixed below 62"). Because Exit and Add come from the band, they don't flip back and forth either. On the score history to 23 November 2026 a 3-point buffer removed 27 of 36 day-to-day band changes. `backtest` scores without the buffer. Until November 2026 they were called Strong Buy, Buy, Hold, Sell and Strong Sell; older rows in the score history and the journal are read under the new names.
 
 **Kelly fraction** (in `report`): the share of capital the Kelly formula gives from the past year's daily win rate and payoff. It assumes those continue, so it describes the past and is not a position size; `review` sizes by risk.
 
@@ -621,6 +625,14 @@ max_new = 3            # new names per rebalance
 
 [ticker."XYZ.DE"]      # e.g. a broad ETF
 target = 0.10          # a fixed target; or max = 0.05 for a cap of its own
+
+[costs]                # rebalance's estimates; the defaults are Nordnet Mini
+home_min = 29          # commission per trade, NOK, Nordic markets
+home_rate = 0.0015     # ... or this share of the trade, if more
+foreign_min = 49       # the same for other markets
+foreign_rate = 0.002
+fx_rate = 0.0025       # currency exchange, when the listing isn't in NOK
+max_share = 0.01       # a trade costing more than this share of it is dropped
 ```
 
 **`watchlist.toml`:**

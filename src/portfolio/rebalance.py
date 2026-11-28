@@ -15,7 +15,14 @@ The steps are explicit and run in order (see `propose_trades`):
 6. Then candidates: a Look deeper verdict, not moving with a holding
    (weekly correlation >= 0.80), best score first, at most `max_new`, each
    at the median target weight, cut to fit the limits and the cash.
-7. Whole shares only; trades under `min_trade` are dropped (Exits aren't).
+7. Whole shares only; trades under `min_trade` are dropped (Exits aren't),
+   and so are trades whose estimated cost is above `costs.max_share` of them.
+
+Costs (targets.Costs, `[costs]` in targets.toml): commission per trade, the
+minimum or a share of the amount, at the home (Nordic) or foreign rate, plus
+the currency exchange when the listing currency isn't the base. They come out
+of the cash, and each trade shows its own. A sale split over two accounts is
+two trades and pays two commissions.
 
 Accounts: sales come from ASK (and IPS) first, where gains are tax-free. A
 sale in AF shows the estimated tax at `AF_TAX_RATE` (negative for a loss,
@@ -38,6 +45,7 @@ import pandas as pd
 from ..data_fetcher import DataFetcher
 from ..pipeline import AnalysisOptions
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
+from ..utils.fx import major_currency
 from ..vetting.vet import LOOK_DEEPER, vet_ticker
 from .exposure import closest_holding, measure_exposure
 from .review import (
@@ -117,6 +125,7 @@ class Trade:
     reason: str
     tax: float | None = None  # estimated tax on an AF sale (negative: a deductible loss)
     new: bool = False  # a candidate, not a holding
+    cost: float = 0.0  # estimated commission and currency exchange, base currency
     # Driven by the score alone (an Exit, an Add, a new name), not by a weight
     # or limit; see scoring.bands for what the score is and isn't
     from_score: bool = False
@@ -132,6 +141,7 @@ class Trade:
             "reason": self.reason,
             "tax": round(self.tax, 2) if self.tax is not None else None,
             "new": self.new,
+            "cost": round(self.cost, 2),
             "from_score": self.from_score,
         }
 
@@ -151,8 +161,13 @@ class Proposal:
     after: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def costs(self) -> float:
+        """Estimated commission and currency exchange over all trades."""
+        return sum(t.cost for t in self.trades)
+
+    @property
     def cash_left(self) -> float:
-        return self.cash + self.proceeds - self.spent
+        return self.cash + self.proceeds - self.spent - self.costs
 
     @property
     def tax(self) -> float:
@@ -169,6 +184,7 @@ class Proposal:
             "proceeds": round(self.proceeds, 2),
             "spent": round(self.spent, 2),
             "cash_left": round(self.cash_left, 2),
+            "costs": round(self.costs, 2),
             "tax": round(self.tax, 2),
             "notes": self.notes,
             "warnings": self.warnings,
@@ -195,7 +211,7 @@ def propose_trades(
     shares. Amounts are in the base currency; targets are fractions of the
     holdings plus the cash.
     """
-    limits = settings.limits
+    limits, costs = settings.limits, settings.costs
     proposal = Proposal(base_currency=base_currency, cash=cash, reserve=limits.cash_reserve)
     valued = [r for r in holdings if r.value and r.price_base]
     total = sum(r.value or 0.0 for r in valued) + cash
@@ -221,6 +237,25 @@ def propose_trades(
     def sector_total(sector: str) -> float:
         return sum(a for t, a in amounts.items() if sectors.get(t) == sector)
 
+    def cost_of(r: HoldingReview, amount: float) -> float:
+        return costs.of(
+            amount,
+            home_market=is_home_market(r.holding.ticker),
+            other_currency=major_currency(r.listing_currency or base_currency)[0]
+            != base_currency.upper(),
+        )
+
+    def too_costly(ticker: str, reason: str, cost: float, value: float) -> bool:
+        if value > 0 and cost <= costs.max_share * value:
+            return False
+        proposal.notes.append(
+            f"{ticker}: {reason}, but its cost (about {cost:,.0f}, {cost / value:.1%} of "
+            f"{value:,.0f}) is above the {costs.max_share:.1%} limit"
+            if value > 0
+            else f"{ticker}: {reason}, but there is nothing to trade"
+        )
+        return True
+
     def sell(r: HoldingReview, amount: float, reason: str, everything: bool = False) -> float:
         ticker, price = r.holding.ticker, r.price_base or 0.0
         n = shares[ticker] if everything else min(shares[ticker], math.floor(amount / price))
@@ -229,10 +264,16 @@ def propose_trades(
             if amount > 0:
                 proposal.notes.append(f"{ticker}: {reason}, but the sale is under the minimum")
             return 0.0
+        # Priced on a copy of the accounts first: a split sale pays twice
+        pieces = _sell_by_account(r, n, reason, [replace(p) for p in accounts[ticker]])
+        cost = sum(cost_of(r, t.amount) for t in pieces)
+        if not everything and too_costly(ticker, reason, cost, value):
+            return 0.0
         shares[ticker] -= n
         amounts[ticker] -= value
         proposal.proceeds += value
         for trade in _sell_by_account(r, n, reason, accounts[ticker]):
+            trade.cost = cost_of(r, trade.amount)
             trade.from_score = everything and r.action == EXIT
             proposal.trades.append(trade)
         return value
@@ -244,7 +285,11 @@ def propose_trades(
         if sector not in EXEMPT_SECTORS:
             room.append(limits.max_sector * total - sector_total(sector))
         n = math.floor(max(0.0, min(room)) / price) if price > 0 else 0
+        # The cost comes out of the same cash: one share fewer until both fit
+        while n > 0 and n * price + cost_of(r, n * price) > available():
+            n -= 1
         value = n * price
+        cost = cost_of(r, value)
         if value < limits.min_trade:
             if amount < limits.min_trade:
                 why = "the gap is under the minimum trade"
@@ -253,6 +298,8 @@ def propose_trades(
             else:
                 why = "the position or sector limit leaves too little room"
             proposal.notes.append(f"{ticker}: {reason}, but {why}")
+            return 0.0
+        if too_costly(ticker, reason, cost, value):
             return 0.0
         shares[ticker] = shares.get(ticker, 0.0) + n
         amounts[ticker] = amounts.get(ticker, 0.0) + value
@@ -268,6 +315,7 @@ def propose_trades(
                 buy_account(r),
                 reason,
                 new=r.holding.shares == 0,
+                cost=cost,
                 # Add holdings and new names both rest on a Look deeper verdict
                 from_score=True,
             )
@@ -397,6 +445,14 @@ def _sell_by_account(
             Trade(h.ticker, h.name, SELL, part, part * price, position.account, reason, tax)
         )
     return trades
+
+
+# Nordnet's Nordic markets, where the home commission applies
+HOME_SUFFIXES = (".OL", ".ST", ".CO", ".HE")
+
+
+def is_home_market(ticker: str) -> bool:
+    return ticker.upper().endswith(HOME_SUFFIXES)
 
 
 def buy_account(r: HoldingReview) -> str:

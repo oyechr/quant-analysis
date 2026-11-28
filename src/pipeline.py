@@ -50,6 +50,10 @@ class AnalysisOptions:
     # scoring. Skipping them saves three network calls per ticker when screening.
     include_context: bool = True
     scoring_config: ScoringConfig | None = None
+    # Keep the band recorded on an earlier day within the buffer around its
+    # range (ScoringConfig.get_signal), read from the score history in the
+    # fetcher's folder
+    band_memory: bool = True
 
 
 @dataclass
@@ -289,9 +293,15 @@ def analyze_ticker(
         if signals:
             report["signals"] = signals
 
-    # Scoring
+    # Scoring, with the band recorded on an earlier day as its memory
     def _score() -> ScoringResult:
-        result = StockScorer(config=options.scoring_config).score(report)
+        scorer = StockScorer(config=options.scoring_config)
+        previous = None
+        if options.band_memory:
+            from .tracking.history import previous_band
+
+            previous = previous_band(str(base_fetcher.cache_dir), ticker, scorer.config.name)
+        result = scorer.score(report, previous_band=previous)
         logger.info(f"Scoring complete: {result.composite_score:.1f}/100 ({result.signal})")
         return result
 

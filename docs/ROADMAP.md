@@ -6,17 +6,15 @@ This file is the handoff between sessions and looks ahead: read "Next" first, an
 
 ## Next (updated 2026-11-28)
 
-1. **Commit** the Phase 8 outcomes (README, DESIGN.md, this file), which closes Phase 8; then Phases 9a and 14 after the user's live check:
-   - `quant vet AAPL --brief`: the verdict ends with "Triage, not a forecast", and a `Fit:` line follows.
-   - `quant vet AKRBP.OL`: PORTFOLIO FIT should say it moves with an oil holding (a `!!` line at 0.80 or more). Then a ticker in a sector you don't own: the diversification ratio should rise.
-   - `quant review`: Review and Trim first, Exit* and Add* starred, the footnote under the table.
-   - `quant changes`: the first run after the rename shows no band changes from the old names alone.
-2. **Phase 10: turnover.** Fewer, cheaper trades.
-3. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it moves ahead of Phase 10 then, since it decides how much stock picking the portfolio should have.
-4. **Phase 15: tax-loss harvesting in AF.** After Phase 10, because it needs the trading costs.
-5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-6. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
-7. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
+1. **Phase 10 live check, then commit.** If your Nordnet price class isn't Mini, set it in `[costs]` in `portfolio/targets.toml` first (see the README). Then:
+   - `quant rebalance`: a Cost column, "costs about ... NOK" in the summary line, and small foreign trades dropped with a note that names their cost.
+   - `quant review`: Add only where the weight is at most target / 1.5 and 2+ points under; others say "within the band around its target".
+   - `quant changes` on the next weekday: fewer band changes, none from a 1-2 point move across an edge; "Dig in" never names a fund.
+2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have.
+3. **Phase 15: tax-loss harvesting in AF.** The trading costs it needs are in; the Norwegian rules listed under it are checked first.
+4. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
+5. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
+6. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -28,12 +26,12 @@ Phase numbers are names, not the order; the order is in "Next".
 |-------|-------|--------|
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
 | S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); the first month is captured |
-| 8 | Evidence: point-in-time fundamentals backtest on US data | Built and run 2026-11-15: nothing confirmed, nothing contradicted |
-| 9a | Say what the score is: descriptive bands, score-driven actions marked, broken theses in `review` | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
-| 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
-| 10 | Turnover: band hysteresis, trading costs in `rebalance` | Next |
+| 8 | Evidence: point-in-time fundamentals backtest on US data | Done 2026-11-15: nothing confirmed, nothing contradicted |
+| 9a | Say what the score is: descriptive bands, score-driven actions marked, broken theses in `review` | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
+| 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
+| 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
-| 15 | Tax-loss harvesting in AF | Outline; after Phase 10 |
+| 15 | Tax-loss harvesting in AF | Outline; the costs it needs are built |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
 | 13 | Nordic backtest on the snapshot archive | Not before late 2027 (needs 12+ months of snapshots) |
 | 12 | Insider cluster buys (SEC Form 4) | Parked until Phase 11 says stock picking earns its keep |
@@ -125,12 +123,6 @@ Whether the portfolio beats simply holding an index fund is the most direct evid
 - A standing line in `review`: the portfolio against the fund since the first transaction and over the last 12 months.
 - **Reading it:** a year or two of returns can't tell skill from luck in either direction. Write down beforehand, with the user, what result over what period would move money from picks to the fund.
 - Needs from the user: a sample export, to see its columns.
-
-## Phase 10: Turnover
-
-- **Hysteresis.** In the score history from 22 October to 14 November 2026, 22 of 200 ticker-days changed band and 4 tickers changed twice or more, while the median daily score move was 0.7 points. An Exit triggers when a score crosses 50, so a holding near the line alternates between Exit and Hold. Give each band edge a buffer: for example a holding becomes Exit below 45 and returns to Hold only above 50; a candidate becomes Look deeper at 65 and falls back below 60. This needs the previous signal, which the score history has. `changes` then reports fewer, more meaningful flips.
-- **Trading costs in `rebalance`.** Commission (Nordnet's minimum per trade) and the currency exchange fee for foreign listings, from `[costs]` in targets.toml. Each proposed trade shows its cost; a trade whose cost is more than a set share of its size is dropped, like `min_trade` today. The summary line shows the total.
-- **No-trade band.** Trim and Add only when the weight is outside a band around the target (the overweight rule already has one; make it symmetric and state it once).
 
 ## Phase 15: Tax-loss harvesting in AF
 

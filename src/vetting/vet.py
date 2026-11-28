@@ -71,6 +71,7 @@ class VetResult:
                 "price": self.fair_value.get("current_price"),
                 "score": scoring.get("composite_score"),
                 "signal": scoring.get("signal"),
+                "band_note": scoring.get("band_note"),
                 "confidence": scoring.get("confidence"),
                 "dimensions": {
                     name: dim.get("score")
@@ -144,7 +145,12 @@ def vet_ticker(
     if result.peers is not None and bundle.scoring is not None:
         # Rescoring is its own step: a scorer bug isn't a peer failure
         try:
-            bundle.scoring = StockScorer(config=config).score(report)
+            previous = None
+            if options.band_memory:
+                from ..tracking.history import previous_band
+
+                previous = previous_band(str(fetcher.cache_dir), ticker, config.name)
+            bundle.scoring = StockScorer(config=config).score(report, previous_band=previous)
             report["scoring"] = bundle.scoring.to_dict()
         except Exception as e:
             logger.warning(f"Rescoring with peers failed for {ticker}: {e}")
@@ -201,6 +207,8 @@ def summarize_verdict(data: dict[str, Any], today: datetime | None = None) -> di
     reasons: list[str] = []
     if score is not None:
         reasons.append(f"score {score:.0f}/100, {signal} ({header.get('confidence')} confidence)")
+    if header.get("band_note"):
+        reasons.append(header["band_note"])
     # Low-severity flags are data notes (thin coverage), not findings about the company
     medium = [f for f in flags if f.get("severity") == "medium"]
     if high:

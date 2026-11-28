@@ -148,7 +148,8 @@ def review(
       Trim   weight >= 1.5x target (and 2+ points over), or moves with a
              larger holding (weekly-return correlation >= 0.80)
       Exit*  a Weak or Poor score band
-      Add*   vet verdict Look deeper, below target, no overlap
+      Add*   vet verdict Look deeper, weight <= target / 1.5 (and 2+ points
+             under), no overlap
       Hold   everything else (funds are only ever Trim or Hold)
       Check  no price data (usually a wrong ticker in the map)
 

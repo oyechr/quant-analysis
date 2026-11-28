@@ -162,6 +162,9 @@ def signal_flip_prices(
     scorer = StockScorer(config=config)
     if not price or not report.get("valuation_analysis"):
         return {}
+    # The band as shown, kept by the buffer if it was: a flip must pass the
+    # edge by the buffer, as the next day's run would require
+    held = (report.get("scoring") or {}).get("signal")
 
     def band(factor: float) -> int:
         repriced = reprice_report(report, factor)
@@ -173,6 +176,7 @@ def signal_flip_prices(
             ticker_info=repriced.get("info"),
             ticker=repriced.get("ticker", "UNKNOWN"),
             peer_valuation=repriced.get("peer_valuation"),
+            previous_band=held,
         )
         return SIGNAL_BANDS.index(result.signal)
 

@@ -5,10 +5,11 @@ Defines weights, thresholds, and scoring parameters for the Composite Scoring En
 
 import json
 import logging
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .bands import MIXED, POOR, SOUND, STRONG, WEAK
+from .bands import BANDS, MIXED, POOR, SOUND, STRONG, WEAK, band_name
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ class SignalThresholds:
     sound: float = 65.0
     mixed: float = 50.0
     weak: float = 35.0
+    # A band, once recorded, holds until the score passes its edge by this
+    # many points (see `get_signal`). 3 is about the 90th percentile of daily
+    # score moves; on the score history to 2026-11-23 it removes 27 of 36
+    # day-to-day band changes (buffers of 2 and 4 remove 23 and 29).
+    buffer: float = 3.0
 
 
 @dataclass
@@ -183,8 +189,50 @@ class ScoringConfig:
     risk: RiskScoringParams = field(default_factory=RiskScoringParams)
     valuation: ValuationScoringParams = field(default_factory=ValuationScoringParams)
 
-    def get_signal(self, score: float) -> str:
-        """The band of a composite score (0-100): Strong, Sound, Mixed, Weak or Poor."""
+    def get_signal(self, score: float, previous: str | None = None) -> str:
+        """
+        The band of a composite score (0-100): Strong, Sound, Mixed, Weak or Poor.
+
+        With `previous` (the band recorded on an earlier day), that band holds
+        while the score is within `signals.buffer` points of its range, so a
+        score that wavers around an edge doesn't flip the band (and with it an
+        Exit or an Add) back and forth.
+        """
+        raw = self._band(score)
+        previous = band_name(previous)
+        if previous not in BANDS or previous == raw or self.signals.buffer <= 0:
+            return raw
+        low, high = self.band_range(previous)
+        if low - self.signals.buffer <= score < high + self.signals.buffer:
+            return previous
+        return raw
+
+    def band_range(self, band: str) -> tuple[float, float]:
+        """[low, high) of a band's scores."""
+        t = self.signals
+        edges = {
+            STRONG: (t.strong, math.inf),
+            SOUND: (t.sound, t.strong),
+            MIXED: (t.mixed, t.sound),
+            WEAK: (t.weak, t.mixed),
+            POOR: (-math.inf, t.weak),
+        }
+        return edges[band]
+
+    def band_note(self, score: float, band: str) -> str | None:
+        """
+        Why `band` was kept for a score outside its range, and where it changes:
+        'Sound kept: it turns Mixed below 62'. None when the score is in range.
+        """
+        raw = self._band(score)
+        if raw == band:
+            return None
+        low, high = self.band_range(band)
+        if score < low:
+            return f"{band} kept: it turns {raw} below {low - self.signals.buffer:g}"
+        return f"{band} kept: it turns {raw} at {high + self.signals.buffer:g}"
+
+    def _band(self, score: float) -> str:
         t = self.signals
         if score >= t.strong:
             return STRONG

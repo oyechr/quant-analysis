@@ -330,7 +330,9 @@ def _short(text: str) -> str:
 
 REBALANCE_CAVEATS = [
     "Rule-based suggestions from free Yahoo data, not advice.",
-    "No trading costs or spreads; prices are the latest close.",
+    "Costs are estimates: commission and currency exchange from [costs] in targets.toml "
+    "(Nordnet's Mini price class by default; set yours). Spreads aren't included; prices "
+    "are the latest close.",
     "Risk numbers use two years of weekly returns in the base currency.",
     "AF tax is 37.84% of the gain, and a loss deducts at the same rate (net against gains "
     "in the same year); the cost is at today's FX rate, with no shielding deduction "
@@ -365,6 +367,7 @@ def _trades_section(data: dict[str, Any]) -> Section:
             f"{t['shares']:,.0f}" if float(t["shares"]).is_integer() else f"{t['shares']:,.4f}",
             f"{t['amount']:,.0f}",
             t.get("account") or "",
+            f"{t['cost']:,.0f}" if t.get("cost") else "",
             f"{t['tax']:+,.0f}" if t.get("tax") else "",
             _short(t.get("reason") or ""),
         ]
@@ -372,9 +375,18 @@ def _trades_section(data: dict[str, Any]) -> Section:
     ]
     blocks.append(
         Table(
-            ["Side", "Ticker", "Shares", f"Amount ({ccy})", "Account", "Est. tax", "Reason"],
+            [
+                "Side",
+                "Ticker",
+                "Shares",
+                f"Amount ({ccy})",
+                "Account",
+                "Cost",
+                "Est. tax",
+                "Reason",
+            ],
             rows,
-            "llrrlrl",
+            "llrrlrrl",
         )
     )
     if any(t.get("from_score") for t in trades):
@@ -393,6 +405,8 @@ def proposal_headline(data: dict[str, Any]) -> str:
         f"{len(buys)} buy(s) ({_money(data.get('spent'), ccy)}), "
         f"cash left {_money(data.get('cash_left'), ccy)}"
     ]
+    if data.get("costs"):
+        parts.append(f"costs about {_money(data.get('costs'), ccy)}")
     taxes = [t["tax"] for t in trades if t.get("tax")]
     if taxes:
         gains = sum(t for t in taxes if t > 0)

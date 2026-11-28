@@ -18,7 +18,8 @@ testable, like the red flags (see `decide_action`):
 - Trim: the weight is well above its target (equal risk contribution, see
   `targets.py`), or the holding moves
   with a larger one (weekly-return correlation >= 0.80, in the base currency).
-- Add: the vet verdict is Look deeper, the weight is below target, and it
+- Add: the vet verdict is Look deeper, the weight is below the band around
+  its target (at most target / 1.5 and 2+ points under; see TARGET_BAND_*), and it
   doesn't move with a larger holding.
 - Hold: everything else.
 - Check: no data (usually a wrong ticker in the map).
@@ -82,10 +83,12 @@ CHECK = "Check"
 ACTION_ORDER = [REVIEW, TRIM, EXIT, ADD, CHECK, HOLD]
 SCORE_ACTIONS = (EXIT, ADD)
 
-# Trim when the weight is at least 1.5x the target and at least
-# 2 percentage points above it (so tiny positions aren't flagged over noise)
-OVERWEIGHT_RATIO = 1.5
-OVERWEIGHT_MIN_GAP = 0.02
+# The no-trade band around a target, the same on both sides: Trim needs the
+# weight at least 1.5x the target and 2+ percentage points above it, Add at
+# most the target / 1.5 and 2+ points below it. Inside the band a holding is
+# left alone, so a weight a little off target doesn't cost a trade.
+TARGET_BAND_RATIO = 1.5
+TARGET_BAND_GAP = 0.02
 # Weekly-return correlation (see exposure.py) at which two holdings count as one bet
 REDUNDANT_CORRELATION = 0.80
 
@@ -539,9 +542,17 @@ def _find_broken_theses(
 
 
 def is_overweight(weight: float | None, target: float | None) -> bool:
+    """Above the no-trade band: at least 1.5x the target and 2+ points over it."""
     if weight is None or target is None:
         return False
-    return weight >= target * OVERWEIGHT_RATIO and weight - target >= OVERWEIGHT_MIN_GAP
+    return weight >= target * TARGET_BAND_RATIO and weight - target >= TARGET_BAND_GAP
+
+
+def is_underweight(weight: float | None, target: float | None) -> bool:
+    """Below the no-trade band: at most the target / 1.5 and 2+ points under it."""
+    if weight is None or target is None:
+        return False
+    return weight <= target / TARGET_BAND_RATIO and target - weight >= TARGET_BAND_GAP
 
 
 def has_data(review: HoldingReview) -> bool:
@@ -606,8 +617,14 @@ def decide_action(review: HoldingReview) -> tuple[str, list[str]]:
     if review.is_fund:
         return HOLD, ["fund: judged on weight and overlap only"]
     if call == LOOK_DEEPER:
-        if weight is not None and target is not None and weight < target:
+        if is_underweight(weight, target):
             return ADD, [f"weight {_weights(weight, target)}", *verdict_reasons[:1]]
+        if weight is not None and target is not None and weight < target:
+            return HOLD, [
+                f"Look deeper, but within the band around its target "
+                f"(weight {_weights(weight, target)})",
+                *verdict_reasons[:1],
+            ]
         return HOLD, ["Look deeper, but already at or above target weight", *verdict_reasons[:1]]
     return HOLD, verdict_reasons[:2] or [f"vet verdict {call}"]
 

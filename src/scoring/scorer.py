@@ -67,6 +67,9 @@ class ScoringResult:
     # Dimension (or "trade_levels") -> the error that kept it out. A scorer
     # bug would otherwise just reweight the composite, seen only in the log
     errors: dict[str, str] = field(default_factory=dict)
+    # Set when an earlier day's band was kept for a score outside its range
+    # (the buffer in ScoringConfig.get_signal): 'Sound kept: it turns Mixed below 62'
+    band_note: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to JSON-serializable dictionary"""
@@ -75,6 +78,7 @@ class ScoringResult:
             "ticker": self.ticker,
             "composite_score": round(self.composite_score, 1),
             "signal": self.signal,
+            "band_note": self.band_note,
             "confidence": self.confidence,
             "confidence_score": round(self.confidence_score, 2),
             "dimensions": dimensions,
@@ -117,6 +121,8 @@ class ScoringResult:
         lines.append("=" * 60)
         lines.append("")
         lines.append(f"  Composite Score:  {self.composite_score:.0f}/100  ({self.signal})")
+        if self.band_note:
+            lines.append(f"                    {self.band_note}")
         lines.append(f"  Confidence:       {self.confidence} ({self.confidence_score:.0%})")
         lines.append("")
         lines += [f"  {line}" for line in textwrap.wrap(BAND_NOTE, 56)]
@@ -302,7 +308,7 @@ class StockScorer:
         self.risk_scorer = RiskScorer(self.config)
         self.valuation_scorer = ValuationScorer(self.config)
 
-    def score(self, report_data: dict[str, Any]) -> ScoringResult:
+    def score(self, report_data: dict[str, Any], previous_band: str | None = None) -> ScoringResult:
         """
         Score a stock from a full report data dictionary.
 
@@ -325,6 +331,7 @@ class StockScorer:
             ticker_info=ticker_info,
             ticker=ticker,
             peer_valuation=report_data.get("peer_valuation"),
+            previous_band=previous_band,
         )
 
         # Compute trade levels from full report data
@@ -349,6 +356,7 @@ class StockScorer:
         ticker_info: dict[str, Any] | None = None,
         ticker: str = "UNKNOWN",
         peer_valuation: dict[str, Any] | None = None,
+        previous_band: str | None = None,
     ) -> ScoringResult:
         """
         Score a stock from individual analysis data dictionaries.
@@ -361,6 +369,8 @@ class StockScorer:
             ticker_info: Ticker info dict with P/E, PEG, ROE, etc.
             ticker: Stock ticker symbol
             peer_valuation: Optional peer comparison for peer-relative P/E
+            previous_band: The band recorded on an earlier day; it holds within
+                the buffer around its range (ScoringConfig.get_signal)
 
         Returns:
             ScoringResult with composite score, signals, and dimension breakdowns
@@ -419,9 +429,10 @@ class StockScorer:
         confidence_score = self._calculate_confidence(dimensions)
         confidence_label = self._confidence_label(confidence_score)
 
-        # The signal from the score as it's shown (whole points), so 64.96
-        # reads "Buy 65", not "Hold 65"
-        signal = self.config.get_signal(round(composite_score))
+        # The band from the score as it's shown (whole points), so 64.96
+        # reads "Sound 65", not "Mixed 65"
+        shown = round(composite_score)
+        signal = self.config.get_signal(shown, previous_band)
 
         return ScoringResult(
             ticker=ticker,
@@ -440,6 +451,7 @@ class StockScorer:
             dimensions_available=len(dimensions),
             dimensions_total=4,
             errors=errors,
+            band_note=self.config.band_note(shown, signal),
         )
 
     def _calculate_composite(self, dimensions: list[tuple[str, DimensionResult]]) -> float:

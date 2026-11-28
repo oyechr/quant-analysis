@@ -30,6 +30,7 @@ from .watchlist import WatchItem
 SCORE_MOVE = 3.0  # composite points worth mentioning
 DIMENSION_MOVE = 5.0  # dimension points worth mentioning
 NEAR_LEVEL_PCT = 5.0  # mention a target/stop this close to the price
+_FUND_TYPES = ("ETF", "MUTUALFUND")
 
 
 @dataclass
@@ -41,6 +42,7 @@ class TickerChange:
     previous: Row | None = None
     watch: WatchItem | None = None
     held: bool = False
+    fund: bool = False  # an ETF or mutual fund: `vet` says little about one
     next_earnings: str | None = None
     error: str | None = None
 
@@ -142,6 +144,7 @@ class TickerChange:
             "ticker": self.ticker,
             "name": self.name,
             "held": self.held,
+            "fund": self.fund,
             "current": self.current,
             "previous": self.previous,
             "score_delta": self.score_delta,
@@ -225,6 +228,7 @@ def track_changes(
             bundle, flags = outcome
             info = bundle.report.get("info") or {}
             change.name = info.get("name")
+            change.fund = str(info.get("quote_type") or "").upper() in _FUND_TYPES
             new_row = history_row(bundle.report, bundle.scoring, "changes", flags, today)
             if new_row is None:
                 change.error = bundle.errors.get("scoring") or "no price data (check the symbol)"
@@ -342,8 +346,9 @@ def build_sections(data: dict[str, Any]) -> list[Section]:
         f"{SCORE_MOVE:g} points aren't listed."
     )
     notes.append(BAND_NOTE)
-    if moved:
-        notes.append(f"Dig in: quant vet {moved[0]['ticker']}")
+    stocks = [c for c in moved if not c.get("fund")]
+    if stocks:
+        notes.append(f"Dig in: quant vet {stocks[0]['ticker']}")
     sections.append(Section("NOTES", notes))
     return sections
 

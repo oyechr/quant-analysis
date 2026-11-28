@@ -28,6 +28,14 @@ The targets file (`portfolio/targets.toml`, gitignored) is optional:
     [ticker."XYZ.DE"]      # e.g. a broad ETF
     target = 0.10          # fixed target weight
     max = 0.15             # or only a cap of its own
+
+    [costs]                # rebalance; defaults: Nordnet's Mini price class
+    home_min = 29          # commission per trade, base currency, Nordic markets
+    home_rate = 0.0015     # ... or this share of the trade, if more
+    foreign_min = 49       # the same for other markets
+    foreign_rate = 0.002
+    fx_rate = 0.0025       # currency exchange, when the listing currency isn't the base
+    max_share = 0.01       # a trade costing more than this share of it is dropped
 """
 
 import math
@@ -59,6 +67,35 @@ class Limits:
 
 
 @dataclass
+class Costs:
+    """
+    Estimated trading costs per trade, in the base currency. The defaults are
+    Nordnet's Mini price class as published in 2026 (29 kr or 0.15% on Nordic
+    markets, 49 kr or 0.2% elsewhere, about 0.25% to exchange currency); the
+    minimum on Stockholm, Copenhagen and Helsinki is in their own currency,
+    which this treats as NOK. Check your own class and set [costs].
+    """
+
+    home_min: float = 29.0
+    home_rate: float = 0.0015
+    foreign_min: float = 49.0
+    foreign_rate: float = 0.002
+    fx_rate: float = 0.0025
+    max_share: float = 0.01
+
+    def of(self, amount: float, home_market: bool, other_currency: bool) -> float:
+        """The cost of one trade of `amount`: commission, plus the exchange if needed."""
+        if amount <= 0:
+            return 0.0
+        minimum, rate = (
+            (self.home_min, self.home_rate)
+            if home_market
+            else (self.foreign_min, self.foreign_rate)
+        )
+        return max(minimum, rate * amount) + (self.fx_rate * amount if other_currency else 0.0)
+
+
+@dataclass
 class TickerTarget:
     target: float | None = None
     max: float | None = None
@@ -68,6 +105,7 @@ class TickerTarget:
 class TargetSettings:
     limits: Limits = field(default_factory=Limits)
     tickers: dict[str, TickerTarget] = field(default_factory=dict)
+    costs: Costs = field(default_factory=Costs)
     source: str | None = None  # the file read, or None for the defaults
 
 
@@ -78,7 +116,7 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
         return TargetSettings()
     with open(path, "rb") as f:
         raw = tomllib.load(f)
-    unknown = set(raw) - {"limits", "ticker"}
+    unknown = set(raw) - {"limits", "ticker", "costs"}
     if unknown:
         raise ValueError(f"{path.name}: unknown section(s) {sorted(unknown)}")
 
@@ -101,7 +139,15 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
         )
     for name in ("max_position", "max_sector"):
         _fraction(getattr(limits, name), name)
-    return TargetSettings(limits=limits, tickers=tickers, source=str(path))
+
+    costs = Costs()
+    known = {f.name for f in fields(Costs)}
+    for key, value in _table(raw.get("costs"), f"{path.name}: [costs]").items():
+        if key not in known:
+            raise ValueError(f"{path.name}: unknown cost {key!r} (known: {sorted(known)})")
+        setattr(costs, key, _limit(value, float, f"{path.name}: {key}"))
+    _fraction(costs.max_share, "max_share")
+    return TargetSettings(limits=limits, tickers=tickers, costs=costs, source=str(path))
 
 
 def _table(value: Any, what: str) -> dict[str, Any]:

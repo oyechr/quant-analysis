@@ -141,6 +141,39 @@ def load_history(
     ]
 
 
+_BANDS_CACHE: dict[Path, tuple[tuple[int, int], dict[tuple[str, str], list[tuple[str, str]]]]] = {}
+
+
+def previous_band(data_dir: str, ticker: str, preset: str, today: date | None = None) -> str | None:
+    """
+    The band of the ticker's latest row from an earlier day: the memory the
+    band's buffer works from (ScoringConfig.get_signal). Rows from today are
+    left out, so a second run in a day sees the same band as the first.
+
+    The file is parsed once per version (size and modification time), since
+    a screen asks for hundreds of tickers.
+    """
+    path = history_path(data_dir)
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    version = (stat.st_mtime_ns, stat.st_size)
+    cached = _BANDS_CACHE.get(path)
+    if cached is None or cached[0] != version:
+        bands: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for row in load_history(data_dir):
+            if row["signal"]:
+                bands.setdefault((row["ticker"], row["preset"]), []).append(
+                    (row["date"], row["signal"])
+                )
+        cached = (version, bands)
+        _BANDS_CACHE[path] = cached
+    day = (today or date.today()).isoformat()
+    earlier = [band for d, band in cached[1].get((ticker.upper(), preset), []) if d < day]
+    return earlier[-1] if earlier else None
+
+
 def flag_titles(row: Row | None, column: str = "flags") -> list[str]:
     """Red flag titles in a row: all of them, or the high ones with column="high_flags"."""
     if not row or not row.get(column):
