@@ -185,10 +185,11 @@ def review(
 )
 @click.option(
     "--cash",
-    type=NON_NEGATIVE_FLOAT,
-    default=0.0,
-    show_default=True,
-    help="Cash to invest, in --base (on top of what the sales raise).",
+    "cash_args",
+    multiple=True,
+    callback=lambda ctx, param, value: _parse_cash(value),
+    help="Cash to invest, in --base, on top of what the sales raise: 50000 for new money "
+    "(either account), or ASK=8000 for cash already in an account. Repeatable.",
 )
 @click.option(
     "--candidates",
@@ -210,7 +211,7 @@ def review(
 def rebalance(
     ctx,
     portfolio_file,
-    cash,
+    cash_args,
     candidates,
     targets_file,
     config_name,
@@ -245,8 +246,10 @@ def rebalance(
     Examples:
       quant rebalance
       quant rebalance --cash 50000 --candidates watchlist
+      quant rebalance --cash ASK=8000 --candidates watchlist
       quant rebalance --candidates "EQNR.OL,AAPL" --save
     """
+    cash, account_cash = cash_args
     from ..portfolio import (
         rebalance_portfolio,
         render_proposal_markdown,
@@ -264,6 +267,7 @@ def rebalance(
         tickers,
         targets,
         cash=cash,
+        account_cash=account_cash,
         fetcher=DataFetcher(cache_dir=ctx.obj["output_dir"]),
         options=_options(ctx, config_name),
         workers=workers,
@@ -313,6 +317,23 @@ def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, j
     result.unmapped = unmapped
     record_history(output_dir, result.history_rows)
     return result, targets
+
+
+def _parse_cash(values: tuple[str, ...]) -> tuple[float, dict[str, float]]:
+    """--cash values: '50000' is new money, 'ASK=8000' cash already in an account."""
+    new, by_account = 0.0, dict[str, float]()
+    for value in values:
+        account, _, amount = value.rpartition("=")
+        try:
+            number = NON_NEGATIVE_FLOAT.convert(amount.strip(), None, None)
+        except click.BadParameter as e:
+            raise click.BadParameter(f"{value!r}: {e.message}", param_hint="--cash") from e
+        if account.strip():
+            key = account.strip()
+            by_account[key] = by_account.get(key, 0.0) + number
+        else:
+            new += number
+    return new, by_account
 
 
 def _candidate_tickers(candidates: str, watchlist_path: Path) -> list[str]:

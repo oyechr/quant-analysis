@@ -215,19 +215,23 @@ def propose_trades(
     settings: TargetSettings,
     cash: float = 0.0,
     base_currency: str = "NOK",
+    account_cash: dict[str, float] | None = None,
 ) -> Proposal:
     """
     The trades for one review, in the order of the module docstring.
 
     `holdings` come from `review_portfolio` (actions, targets, values and
     prices in the base currency); `candidates` are vetted reviews with no
-    shares. Amounts are in the base currency; targets are fractions of the
-    holdings plus the cash.
+    shares. `cash` is new money for any account, `account_cash` cash already
+    in an account (by its label). Amounts are in the base currency; targets
+    are fractions of the holdings plus all the cash.
     """
     limits, costs = settings.limits, settings.costs
-    proposal = Proposal(base_currency=base_currency, cash=cash, reserve=limits.cash_reserve)
+    account_cash = {a: v for a, v in (account_cash or {}).items() if v}
+    given = cash + sum(account_cash.values())
+    proposal = Proposal(base_currency=base_currency, cash=given, reserve=limits.cash_reserve)
     valued = [r for r in holdings if r.value and r.price_base]
-    total = sum(r.value or 0.0 for r in valued) + cash
+    total = sum(r.value or 0.0 for r in valued) + given
     amounts: dict[str, float] = {r.holding.ticker: r.value or 0.0 for r in valued}
     shares: dict[str, float] = {r.holding.ticker: r.holding.shares for r in holdings}
     # Shares left per account, reduced by every sale (a holding can be trimmed
@@ -245,6 +249,10 @@ def propose_trades(
     # Cash per account (module docstring); one pool when the file has no accounts
     known = list(dict.fromkeys(p.account for r in holdings for p in _positions(r.holding)))
     pools: dict[str, float] = {NEW_CASH: cash}
+    for label, amount in account_cash.items():
+        name = next((k for k in known if k.upper() == label.upper()), label)
+        known += [] if name in known else [name]
+        pools[name] = pools.get(name, 0.0) + amount
 
     def cap(ticker: str) -> float:
         own = settings.tickers.get(ticker)
@@ -565,6 +573,7 @@ def rebalance_portfolio(
     settings: TargetSettings,
     cash: float = 0.0,
     fetcher: DataFetcher | None = None,
+    account_cash: dict[str, float] | None = None,
     options: AnalysisOptions | None = None,
     workers: int = DEFAULT_WORKERS,
     data_dir: str = "data",
@@ -598,7 +607,9 @@ def rebalance_portfolio(
         if exposure is not None:
             c.moves_with = _moves_with(converted, exposure.returns)
 
-    proposal = propose_trades(review.holdings, vetted, settings, cash, review.base_currency)
+    proposal = propose_trades(
+        review.holdings, vetted, settings, cash, review.base_currency, account_cash
+    )
     proposal.notes += [
         f"{t}: not bought as a new name (already held; its action is {held[t].action})"
         for t in wanted

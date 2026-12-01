@@ -316,7 +316,7 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
 - **Accounts:**
   - Sales come from ASK first, where gains are tax-free.
   - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible against gains at the same rate.
-  - Cash stays in its account: what a sale raises in ASK can only buy in ASK, and ASK only takes shares in EEA companies, so a US name is bought with AF cash. An EEA buy goes to ASK when it has the cash, otherwise AF. `--cash` is new money and can top up either account.
+  - Cash stays in its account: what a sale raises in ASK can only buy in ASK, and ASK only takes shares in EEA companies, so a US name is bought with AF cash. An EEA buy goes to ASK when it has the cash, otherwise AF. `--cash 50000` is new money and can top up either account; `--cash ASK=8000` is cash already in an account (repeatable).
 - **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). A sale split over ASK and AF is two trades and pays two commissions.
 - **Not included:** spreads.
 

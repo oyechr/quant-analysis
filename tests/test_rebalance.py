@@ -5,6 +5,7 @@ and accounts are made up; real holdings never go in tests.
 
 import json
 
+import click
 import pandas as pd
 import pytest
 from click.testing import CliRunner
@@ -536,3 +537,34 @@ def test_mix_lines_skip_moves_that_round_away():
     before = [{"name": "Fund", "weight": 0.112}, {"name": "Energy", "weight": 0.21}]
     after = [{"name": "Fund", "weight": 0.108}, {"name": "Energy", "weight": 0.17}]
     assert _mix_changes(before, after) == [("Energy", 0.21, 0.17)]
+
+
+def test_cash_in_an_account_only_buys_what_that_account_can_hold():
+    holdings = [
+        _r("A", value=10_000.0, positions=[AccountPosition("ASK", 100, 100.0)]),
+        _r("B", value=10_000.0, positions=[AccountPosition("AF", 100, 100.0)]),
+    ]
+    candidates = [
+        _candidate("US", 75.0, country="United States"),
+        _candidate("NO", 70.0, country="Norway"),
+    ]
+    settings = TargetSettings(limits=Limits(**{**LOOSE, "min_trade": 1000}), costs=FREE)
+    p = propose_trades(holdings, candidates, settings, account_cash={"ask": 8000.0})
+    assert p.cash == 8000.0
+    assert list(_trades(p, BUY)) == ["NO"]
+    assert (_trades(p)["NO"].account, _trades(p)["NO"].amount) == ("ASK", 8000.0)
+    assert "US: new: Look deeper 75/100, but too little cash is left in AF" in p.notes
+
+
+def test_parse_cash():
+    from src.cli.portfolio import _parse_cash
+
+    assert _parse_cash(()) == (0.0, {})
+    assert _parse_cash(("5000", "ASK=8000", "ASK=1000", " AF = 2 ")) == (
+        5000.0,
+        {"ASK": 9000.0, "AF": 2.0},
+    )
+    with pytest.raises(click.BadParameter, match="ASK=lots"):
+        _parse_cash(("ASK=lots",))
+    with pytest.raises(click.BadParameter):
+        _parse_cash(("-5",))
