@@ -299,7 +299,7 @@ Runs `review`, then turns its actions into trades, in this order:
 3. Trim down to the target, and cut any position above the position limit.
 4. If a sector is above its limit, sell its lowest-scoring stocks.
 5. Buy Add holdings up to their target, with `--cash` plus what the sales raised.
-6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper and that don't move with a holding: best score first, at most `max_new`, each at the median target weight.
+6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper and that don't move with a holding: best score first, at most `max_new`. The cash left in an account is split evenly over the new names that can go there; when an even split would make each trade too small or too costly, fewer and larger names are bought.
 7. Round to whole shares and drop trades under `min_trade`, or whose estimated cost is above `max_share` of the trade (1% by default). Exits are always kept.
 
 ```bash
@@ -309,14 +309,14 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
 ```
 
 - **The output:**
-  - a summary line: sales, buys, cash left, and the net estimated AF tax;
+  - a summary line: sales, buys, cash left (per account), and the net estimated AF tax;
   - the trades table, with an account for each trade (`*` marks a trade that rests on the score alone: an Exit, an Add or a new name);
   - before and after: volatility, betas, effective positions, and the sector, country and currency mix (after the trades, as shares of the holdings plus the cash left, which gets its own line);
   - the trades that weren't made, and why.
 - **Accounts:**
   - Sales come from ASK first, where gains are tax-free.
   - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible against gains at the same rate.
-  - ASK only takes shares in EEA companies, so buys are marked "ASK or AF" or "AF only (not EEA)".
+  - Cash stays in its account: what a sale raises in ASK can only buy in ASK, and ASK only takes shares in EEA companies, so a US name is bought with AF cash. An EEA buy goes to ASK when it has the cash, otherwise AF. `--cash` is new money and can top up either account.
 - **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). A sale split over ASK and AF is two trades and pays two commissions.
 - **Not included:** spreads.
 

@@ -24,6 +24,7 @@ from src.portfolio import (
     review_portfolio,
 )
 from src.portfolio.rebalance import AF_TAX_RATE, BUY, SELL, buy_account
+from src.portfolio.render import proposal_headline
 from src.portfolio.review import ADD, CHECK, EXIT, HOLD, REVIEW, TRIM, AccountPosition
 from src.portfolio.targets import Costs, TickerTarget
 
@@ -242,8 +243,9 @@ class TestCandidates:
         buys = _trades(p, BUY)
         assert set(buys) == {"TOP", "MID"}
         assert all(t.new for t in buys.values())
-        # median target 15% of 20,000 = 3000 each
-        assert buys["TOP"].amount == 3000.0 and buys["TOP"].shares == 60
+        # the 10,000 cash split evenly over the two new names
+        assert buys["TOP"].amount == 5000.0 and buys["TOP"].shares == 100
+        assert buys["MID"].amount == 5000.0
         notes = "\n".join(p.notes)
         assert "WATCH: not bought (verdict Watch)" in notes
         assert "TWIN: not bought (moves with A (0.93))" in notes
@@ -317,6 +319,70 @@ class TestAccounts:
         text = render_proposal_text(p.to_dict())
         assert "!  account 12345678 has no type" in text
         assert "Not traded: account" not in text
+
+    def test_proceeds_stay_in_the_account_they_were_raised_in(self):
+        # 5000 raised in ASK: a Norwegian name can use it, a US one can't
+        holdings = [
+            _r(
+                "OUT", EXIT, value=5000.0, target=0.0, positions=[AccountPosition("ASK", 50, 100.0)]
+            ),
+            _r("A", value=5000.0, positions=[AccountPosition("AF", 50, 100.0)]),
+        ]
+        candidates = [
+            _candidate("US", 75.0, country="United States"),
+            _candidate("NO", 70.0, country="Norway"),
+        ]
+        p = _propose(holdings, candidates, min_trade=1000)
+        buys = _trades(p, BUY)
+        assert list(buys) == ["NO"]
+        assert (buys["NO"].account, buys["NO"].amount) == ("ASK", 5000.0)
+        assert "US: new: Look deeper 75/100, but too little cash is left in AF" in p.notes
+        assert p.cash_by_account == {}
+
+    def test_an_eea_buy_falls_back_to_af_cash(self):
+        holdings = [
+            _r("OUT", EXIT, value=4000.0, target=0.0, positions=[AccountPosition("AF", 40, 100.0)]),
+            _r("A", ADD, value=6000.0, target=0.9, country="Norway",
+               positions=[AccountPosition("ASK", 60, 100.0)]),
+        ]  # fmt: skip
+        p = _propose(holdings)
+        assert (_trades(p, BUY)["A"].account, _trades(p, BUY)["A"].amount) == ("AF", 3000.0)
+
+    def test_new_cash_tops_up_the_account_a_buy_goes_into(self):
+        holdings = [_r("A", value=10_000.0, positions=[AccountPosition("AF", 100, 100.0)])]
+        p = _propose(holdings, [_candidate("US", 70.0, country="United States")], cash=5000.0)
+        assert (_trades(p)["US"].account, _trades(p)["US"].amount) == ("AF", 5000.0)
+        assert p.cash_left == pytest.approx(0.0)
+
+    def test_cash_left_is_shown_per_account(self):
+        holdings = [
+            _r(
+                "OUT", EXIT, value=5000.0, target=0.0, positions=[AccountPosition("ASK", 50, 100.0)]
+            ),
+            _r("A", value=5000.0, positions=[AccountPosition("AF", 50, 100.0)]),
+        ]
+        p = _propose(holdings)
+        assert p.cash_by_account == {"ASK": 5000.0}
+        assert "cash left 5,000 NOK (ASK 5,000)" in proposal_headline(p.to_dict())
+
+    def test_new_names_split_the_cash_or_take_fewer_larger_buys(self):
+        # 18,000 for three US names: 6000 each would cost 49 + 0.25% FX = 1.07%,
+        # over the 1% limit, so the best two get about 9000 each
+        costs = Costs(home_min=0.0, home_rate=0.0, foreign_min=49.0, foreign_rate=0.0,
+                      fx_rate=0.0025, max_share=0.01)  # fmt: skip
+        holdings = [_r("A", value=20_000.0, positions=[AccountPosition("AF", 200, 100.0)])]
+        candidates = [
+            _candidate(t, s, country="United States", listing_currency="USD")
+            for t, s in (("TOP", 75.0), ("MID", 70.0), ("LOW", 65.0))
+        ]
+        p = _propose(holdings, candidates, cash=18_000.0, costs=costs, min_trade=2000)
+        buys = _trades(p, BUY)
+        assert list(buys) == ["TOP", "MID"]
+        assert buys["TOP"].amount == 9000.0
+        assert buys["MID"].amount == pytest.approx(8850.0)  # what's left, less its cost
+        assert any(
+            n.startswith("LOW: new: Look deeper 65/100, but too little cash") for n in p.notes
+        )
 
     def test_buy_accounts(self):
         assert buy_account(_r("X", country="Norway")) == "ASK or AF"

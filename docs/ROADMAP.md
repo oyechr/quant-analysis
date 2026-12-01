@@ -164,7 +164,7 @@ Small items carried over from finished phases. None blocks a phase.
 - **Pre-commit:** the slim local config is committed; the user runs `pre-commit` once themselves after updating the antivirus (it caused a crash once).
 - **Peer table:** FCF yield shows N/A for a target whose statements are in another currency than its price (take it from the converted statements' `fcf_metrics`).
 - **DCF:** the latest FCF is the base, so cyclicals at a capex peak look expensive (normalise over the cycle, or start from analyst growth); a proper FCFF from EBIT; the DDM is shown even for low-payout firms.
-- **`review`:** a `--no-peers` option if the first run of a day is too slow; a `rebalance --fill` option to top up Holds below target with leftover cash (asked, never decided); a journal entry straight from a `rebalance` trade.
+- **`review`:** a `--no-peers` option if the first run of a day is too slow; a journal entry straight from a `rebalance` trade.
 - **`screen`:** name the tickers the filters dropped, with the reason (now only in the saved JSON).
 - **Backtest speed:** 54 ms per ticker-month for the price scores, 80% in `TechnicalAnalyzer`. Compute the indicators once over each ticker's history, then score in a process pool. Stay in Python (decided 2026-10-25). The price-only backtest still uses the price index as benchmark; the fundamentals one uses `^SP500TR`.
 - **Fundamentals backtest coverage:** IQV counts as a member about five years before it joined (its old ticker Q has a new owner, so no rename can be read from the log); BRK-B and V have no share count in company facts, so no value measures; about 40% of companies report no gross profit.

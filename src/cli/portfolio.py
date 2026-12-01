@@ -231,11 +231,14 @@ def rebalance(
       4. Sector above its limit: sell its lowest-scoring stocks
       5. Add: buy up to target, from --cash plus what the sales raised
       6. Candidates with a Look deeper verdict that don't move with a
-         holding: best score first, at most max_new, at the median target
+         holding: best score first, at most max_new, sharing the cash left
+         in the account they go into (fewer, larger buys if a split is
+         too small or too costly)
       7. Whole shares; trades under min_trade are dropped
 
     Sales come from ASK first; AF sales at a gain show the estimated tax.
-    Buys of non-EEA companies are AF only. Limits (max_position,
+    Cash stays in its account: ASK cash buys EEA companies only, so
+    non-EEA buys use AF cash; --cash can go to either. Limits (max_position,
     max_sector, cash_reserve, min_trade, max_new) come from --targets.
 
     \b

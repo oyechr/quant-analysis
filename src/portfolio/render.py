@@ -400,10 +400,13 @@ def proposal_headline(data: dict[str, Any]) -> str:
     trades = data.get("trades") or []
     sells = {t["ticker"] for t in trades if t["side"] == "Sell"}
     buys = {t["ticker"] for t in trades if t["side"] == "Buy"}
+    left = f"cash left {_money(data.get('cash_left'), ccy)}"
+    by_account = data.get("cash_by_account") or {}
+    if set(by_account) - {"new cash"}:  # per account only when the file has accounts
+        left += " (" + ", ".join(f"{a} {v:,.0f}" for a, v in by_account.items()) + ")"
     parts = [
         f"{len(sells)} sell(s) ({_money(data.get('proceeds'), ccy)}), "
-        f"{len(buys)} buy(s) ({_money(data.get('spent'), ccy)}), "
-        f"cash left {_money(data.get('cash_left'), ccy)}"
+        f"{len(buys)} buy(s) ({_money(data.get('spent'), ccy)}), {left}"
     ]
     if data.get("costs"):
         parts.append(f"costs about {_money(data.get('costs'), ccy)}")

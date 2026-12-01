@@ -13,8 +13,11 @@ The steps are explicit and run in order (see `propose_trades`):
 5. Cash (--cash, plus what the sales raised, minus the reserve) buys Add
    holdings up to their target, largest shortfall first.
 6. Then candidates: a Look deeper verdict, not moving with a holding
-   (weekly correlation >= 0.80), best score first, at most `max_new`, each
-   at the median target weight, cut to fit the limits and the cash.
+   (weekly correlation >= 0.80), best score first, at most `max_new`. The
+   cash left in an account is split evenly over the new names that can go
+   there; when an even split would make each trade cost more than
+   `costs.max_share` or fall under `min_trade`, fewer and larger names are
+   bought. Each is cut to fit the limits.
 7. Whole shares only; trades under `min_trade` are dropped (Exits aren't),
    and so are trades whose estimated cost is above `costs.max_share` of them.
 
@@ -28,14 +31,19 @@ Accounts: sales come from ASK (and IPS) first, where gains are tax-free. A
 sale in AF shows the estimated tax at `AF_TAX_RATE` (negative for a loss,
 which is deductible against gains at the same rate), ignoring the
 shielding deduction (skjermingsfradrag) and with the cost converted at
-today's FX rate. ASK only takes shares in companies in the EEA, so a buy is
-marked "ASK or AF" or "AF only" from the company's country (Yahoo gives the
-headquarters, close to but not always the domicile).
+today's FX rate. ASK only takes shares in companies in the EEA, judged from
+the company's country (Yahoo gives the headquarters, close to but not always
+the domicile).
+
+Cash is kept per account: what a sale raises stays in that account, and a
+buy is paid from the account it goes into (ASK first for an EEA company, AF
+for the rest). `--cash` is new money, not yet in an account, so it can top up
+whichever account a buy goes into. A portfolio file without accounts has one
+pool, and its buys are marked "ASK or AF" or "AF only".
 """
 
 import logging
 import math
-import statistics
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -76,6 +84,7 @@ logger = logging.getLogger(__name__)
 AF_TAX_RATE = 0.3784  # 22% on gains, grossed up by 1.72 (2025-2026)
 SELL, BUY = "Sell", "Buy"
 CASH = "Cash"  # the line for uninvested cash in the after-trade mix
+NEW_CASH = "new cash"  # --cash: not in an account yet, deposited where it's spent
 
 EEA_COUNTRIES = frozenset(
     {
@@ -159,6 +168,9 @@ class Proposal:
     warnings: list[str] = field(default_factory=list)  # about the inputs (account types)
     before: dict[str, Any] = field(default_factory=dict)  # exposure summaries
     after: dict[str, Any] = field(default_factory=dict)
+    # The cash left per account (NEW_CASH for --cash not spent), when the
+    # portfolio file has accounts; empty otherwise
+    cash_by_account: dict[str, float] = field(default_factory=dict)
 
     @property
     def costs(self) -> float:
@@ -186,6 +198,7 @@ class Proposal:
             "cash_left": round(self.cash_left, 2),
             "costs": round(self.costs, 2),
             "tax": round(self.tax, 2),
+            "cash_by_account": {a: round(v, 2) for a, v in self.cash_by_account.items()},
             "notes": self.notes,
             "warnings": self.warnings,
             "before": self.before,
@@ -229,6 +242,9 @@ def propose_trades(
     if total <= 0:
         proposal.shares_after = shares
         return proposal
+    # Cash per account (module docstring); one pool when the file has no accounts
+    known = list(dict.fromkeys(p.account for r in holdings for p in _positions(r.holding)))
+    pools: dict[str, float] = {NEW_CASH: cash}
 
     def cap(ticker: str) -> float:
         own = settings.tickers.get(ticker)
@@ -276,25 +292,64 @@ def propose_trades(
             trade.cost = cost_of(r, trade.amount)
             trade.from_score = everything and r.action == EXIT
             proposal.trades.append(trade)
+            # The proceeds stay in the account sold from
+            pool = trade.account if trade.account in known else NEW_CASH
+            pools[pool] = pools.get(pool, 0.0) + trade.amount - trade.cost
         return value
 
-    def buy(r: HoldingReview, amount: float, reason: str) -> float:
+    def accounts_for(r: HoldingReview) -> list[str]:
+        """Where a buy of `r` can go: tax-free accounts first, then untyped ones, then AF."""
+        if not known:
+            return [NEW_CASH]
+        rank = {**dict.fromkeys(TAX_FREE_ACCOUNTS, 0), **dict.fromkeys(TAXABLE_ACCOUNTS, 2)}
+        ordered = sorted(known, key=lambda a: rank.get(a.upper(), 1))
+        return [a for a in ordered if _can_hold(a, r)]
+
+    def money(account: str) -> float:
+        """Cash a buy in `account` can use: its own plus the new cash, less the reserve."""
+        own = pools.get(account, 0.0) + (pools[NEW_CASH] if account != NEW_CASH else 0.0)
+        return max(0.0, min(own, proposal.cash_left - limits.cash_reserve))
+
+    def pick_account(r: HoldingReview, amount: float) -> str | None:
+        """The first account, in order, with `amount`; else the one with the most cash."""
+        options = accounts_for(r)
+        if not options:
+            return None
+        return next((a for a in options if money(a) >= amount), max(options, key=money))
+
+    def spend(account: str, amount: float) -> None:
+        own = min(max(pools.get(account, 0.0), 0.0), amount) if account != NEW_CASH else 0.0
+        if own:
+            pools[account] -= own
+        pools[NEW_CASH] -= amount - own
+
+    def buy(r: HoldingReview, amount: float, reason: str, account: str | None = None) -> float:
         ticker, price = r.holding.ticker, r.price_base or 0.0
+        account = account or pick_account(r, amount)
+        if account is None:
+            proposal.notes.append(
+                f"{ticker}: {reason}, but no account in the portfolio file can hold it "
+                "(ASK takes EEA companies only)"
+            )
+            return 0.0
+        available = money(account)
         sector = r.sector or "Unknown"
-        room = [amount, cap(ticker) * total - amounts.get(ticker, 0.0), available()]
+        room = [amount, cap(ticker) * total - amounts.get(ticker, 0.0), available]
         if sector not in EXEMPT_SECTORS:
             room.append(limits.max_sector * total - sector_total(sector))
         n = math.floor(max(0.0, min(room)) / price) if price > 0 else 0
         # The cost comes out of the same cash: one share fewer until both fit
-        while n > 0 and n * price + cost_of(r, n * price) > available():
+        while n > 0 and n * price + cost_of(r, n * price) > available:
             n -= 1
         value = n * price
         cost = cost_of(r, value)
-        if value < limits.min_trade:
-            if amount < limits.min_trade:
-                why = "the gap is under the minimum trade"
-            elif available() < limits.min_trade:
+        if value <= 0 or value < limits.min_trade:
+            if available < max(limits.min_trade, price) and amount >= available:
                 why = "too little cash is left"
+                if known:
+                    why += " in " + " or ".join(accounts_for(r))
+            elif amount < max(limits.min_trade, price):
+                why = "the gap is under the minimum trade"
             else:
                 why = "the position or sector limit leaves too little room"
             proposal.notes.append(f"{ticker}: {reason}, but {why}")
@@ -305,6 +360,10 @@ def propose_trades(
         amounts[ticker] = amounts.get(ticker, 0.0) + value
         sectors[ticker] = sector
         proposal.spent += value
+        spend(account, value + cost)
+        label = buy_account(r) if account == NEW_CASH else account
+        if r.is_fund and account.upper() in TAX_FREE_ACCOUNTS:
+            label += " (check ASK eligibility)"
         proposal.trades.append(
             Trade(
                 ticker,
@@ -312,7 +371,7 @@ def propose_trades(
                 BUY,
                 n,
                 value,
-                buy_account(r),
+                label,
                 reason,
                 new=r.holding.shares == 0,
                 cost=cost,
@@ -322,8 +381,9 @@ def propose_trades(
         )
         return value
 
-    def available() -> float:
-        return max(0.0, proposal.cash_left - limits.cash_reserve)
+    def fits(r: HoldingReview, size: float) -> bool:
+        """A buy of `size` is at least the minimum trade and within the cost limit."""
+        return size >= limits.min_trade and cost_of(r, size) <= costs.max_share * size
 
     # 1. Exit
     for r in valued:
@@ -380,22 +440,50 @@ def propose_trades(
         if shortfall > 0:
             buy(r, shortfall, f"Add to target {r.target_weight or 0:.1%}")
 
-    # 6. Candidates
-    targets = [r.target_weight for r in valued if r.target_weight]
-    size = statistics.median(targets) * total if targets else 0.0
-    bought = 0
+    # 6. Candidates: the cash left in an account, split evenly over the new
+    # names that can go there (fewer, larger names when a split would be too
+    # small or too costly a trade)
+    eligible = []
     for c in sorted(candidates, key=lambda c: c.score or 0.0, reverse=True):
-        ticker = c.holding.ticker
-        why_not = _not_a_buy(c, held=ticker in amounts)
+        why_not = _not_a_buy(c, held=c.holding.ticker in amounts)
         if why_not:
-            proposal.notes.append(f"{ticker}: not bought ({why_not})")
-        elif bought >= limits.max_new:
-            proposal.notes.append(f"{ticker}: not bought (already {limits.max_new} new names)")
-        elif buy(c, size, f"new: {c.call} {c.score or 0:.0f}/100") > 0:
+            proposal.notes.append(f"{c.holding.ticker}: not bought ({why_not})")
+        else:
+            eligible.append(c)
+    bought = 0
+    for i, c in enumerate(eligible):
+        reason = f"new: {c.call} {c.score or 0:.0f}/100"
+        if bought >= limits.max_new:
+            proposal.notes.append(
+                f"{c.holding.ticker}: not bought (already {limits.max_new} new names)"
+            )
+            continue
+        account = pick_account(c, limits.min_trade)
+        if account is None:
+            buy(c, 0.0, reason)  # notes that no account can hold it
+            continue
+        rivals = eligible[i : i + limits.max_new - bought]
+        sharing = sum(1 for x in rivals if account in accounts_for(x))
+        pot = money(account)
+        size = next((pot / n for n in range(sharing, 0, -1) if fits(c, pot / n)), pot)
+        if buy(c, size, reason, account) > 0:
             bought += 1
 
     proposal.shares_after = {t: n for t, n in shares.items() if n > 0}
+    if known:
+        proposal.cash_by_account = {a: v for a, v in pools.items() if abs(v) >= 0.5}
     return proposal
+
+
+def _positions(h: Holding) -> list[AccountPosition]:
+    return h.positions or [AccountPosition(a, 0.0, None) for a in h.accounts]
+
+
+def _can_hold(account: str, r: HoldingReview) -> bool:
+    """ASK (and IPS) take shares in EEA companies only; funds are left to the user."""
+    if account.upper() in TAX_FREE_ACCOUNTS:
+        return r.is_fund or r.country in EEA_COUNTRIES
+    return True  # AF, the new cash, or an account without a type
 
 
 def _not_a_buy(c: HoldingReview, held: bool) -> str | None:
