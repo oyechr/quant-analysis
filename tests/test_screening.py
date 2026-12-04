@@ -342,6 +342,9 @@ class TestScreener:
 
         assert result.excluded["OIL"].startswith("filtered")
         assert "OIL" not in {c.ticker for c in result.ranked}
+        # Filtered on its info alone: no price request (Yahoo throttles large screens)
+        assert fake_market.calls[("info", "OIL")] == 1
+        assert fake_market.calls[("history", "OIL")] == 0
 
     @staticmethod
     def _fx(fake_market, symbol, rate):

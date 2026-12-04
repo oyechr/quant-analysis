@@ -4,14 +4,14 @@ Goal: make `quant` a tool that improves real decisions about a private portfolio
 
 This file is the handoff between sessions and looks ahead: read "Next" first, and update the status table when something lands. What is already built, and why it is built that way, is in [DESIGN.md](DESIGN.md). How to work on the code is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Next (updated 2026-12-01)
+## Next (updated 2026-12-04)
 
-1. **Phase 16: a core fund, and a written reason for every new name.** Small, and it changes the next `rebalance` directly. Set off by the first restructure with the tool (1 December): its risk, cost and tax steps held up, and its new names rested on the score alone.
+1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name.
 2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have, and so how large the core fund should be.
 3. **Phase 15: tax in AF and ASK.** Loss harvesting, and which account each holding belongs in. The Norwegian rules listed under it are checked first.
 4. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
 5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-6. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
+6. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -22,12 +22,12 @@ Phase numbers are names, not the order; the order is in "Next".
 | Phase | Theme | Status |
 |-------|-------|--------|
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
-| S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); December ran unattended (285 companies) |
+| S2 | Snapshot archive: a monthly point-in-time record for Oslo, and the Nordics from December 2026 | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); December ran unattended (285 Oslo companies) |
 | 8 | Evidence: point-in-time fundamentals backtest on US data | Done 2026-11-15: nothing confirmed, nothing contradicted |
 | 9a | Say what the score is: descriptive bands, score-driven actions marked, broken theses in `review` | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
 | 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
 | 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band; cash per account and new names sharing the leftover cash | Done 2026-12-01 ([DESIGN.md](DESIGN.md)) |
-| 16 | A core fund for leftover cash; a written reason before a new name | Outline |
+| 16 | A core fund for leftover cash; a written reason before a new name | Built 2026-12-04 ([DESIGN.md](DESIGN.md)); live check pending |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
 | 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Outline; the costs it needs are built |
 | 17 | Exposure to oil, the krone and rates; stress tests | Outline |
@@ -117,14 +117,10 @@ Final run on 15 November 2026: `quant backtest sp500 --fundamentals --years 14 -
 
 ## Phase 16: A core fund, and a written reason for every new name
 
-Added 2026-12-01, after the first restructure with the tool. Its sales and trims rested on risk, cost and tax and held up; its five new names rested on the score alone, which Phase 8 found doesn't predict returns, and they moved the effective number of positions only from 27 to 29. The user chose to send leftover cash to a cheap global index fund in ASK instead.
+Built 2026-12-04; what it does is in [DESIGN.md](DESIGN.md). Added after the first restructure with the tool (1 December), whose new names rested on the score alone; the user then bought a global index fund in ASK as the core.
 
-- **`[core]` in targets.toml:** `fund = "TICKER"`, a broad, low-cost global index fund domiciled in the EEA, so it can sit in ASK. After the Adds and any new names, `rebalance` buys the core fund with the cash left in ASK, within `min_trade`. Funds already have no sector limit; the fund gets its own `max` if wanted.
-- **AF cash left over:** `rebalance` can't move money between accounts, so it says how much AF cash is left and that moving it to ASK is a withdrawal and a deposit (no tax on cash). Buying the fund in AF is not proposed, since ASK defers the tax.
-- **A written reason before a new name:** a candidate is bought only when the user wrote a thesis for it: the watchlist's `thesis` or an open journal entry, not the text `screen --add-to-watchlist` fills in. Otherwise the note says "no written thesis" and the cash goes to the core fund. The score still orders the candidates that qualify.
-- **New-name slots per account:** `max_new` counts across accounts, so on 1 December the higher-scoring Oslo names took every slot and left the AF cash idle (worked around with an explicit `--candidates` list). With the core fund taking ASK leftovers, give each account with cash its own share of the slots.
-- **Small positions:** `review` lists holdings under `min_position` (targets.toml, default 1%) as "small: top up or consolidate". They add work to follow and almost nothing to risk or return. A sale needs a reason of its own, and an AF sale at a loss counts toward Phase 15.
-- **Done when:** offline tests show leftover ASK cash going to the core fund, a new name without a thesis skipped with the note, and small positions listed in `review`; and a live `rebalance` on the real portfolio reads sensibly.
+- **Done when** a live `rebalance` on the real portfolio reads sensibly (item 1 under "Next"). The offline tests are in.
+- **Left for Phase 11:** the core fund keeps whatever weight it has; a target size for it waits for the comparison with an index fund.
 
 ## Phase 11: Measure yourself
 

@@ -10,12 +10,17 @@ the rebalance proposals.
   cluster gets less than the same names would get separately. Solved by
   cyclical coordinate descent (Griveau-Billion, Richard and Roncalli, 2013).
 - **Fixed weights** take their share first: targets set in the targets file,
-  holdings to Exit (0), holdings under Review or without enough history
-  (their current weight, until looked into). ERC shares what's left.
+  holdings to Exit (0), the core fund, and holdings under Review or without
+  enough history (their current weight). ERC shares what's left.
 - **Caps:** no position above `max_position` (or a ticker's own `max`, or
-  its fixed `target` when that is higher), no sector above `max_sector`
-  (funds and unknown sectors are exempt). What a cap removes is spread over
-  the uncapped holdings pro rata.
+  its fixed `target` when that is higher; the core fund has no cap unless
+  given a `max`), no sector above `max_sector` (funds and unknown sectors
+  are exempt). What a cap removes is spread over the uncapped holdings pro
+  rata.
+- **The core fund** (`[core] fund`): a broad, cheap index fund that holds
+  the cash nothing else has a reason to take. `rebalance` buys it with the
+  cash left in ASK; `review` never trims it for its weight or for moving
+  with another holding.
 
 The targets file (`portfolio/targets.toml`, gitignored) is optional:
 
@@ -24,7 +29,11 @@ The targets file (`portfolio/targets.toml`, gitignored) is optional:
     max_sector = 0.35
     cash_reserve = 0       # base currency, kept out of buys (rebalance)
     min_trade = 2000       # base currency; smaller trades are dropped (rebalance)
-    max_new = 3            # new names per proposal (rebalance)
+    max_new = 3            # new names per proposal, shared over the accounts with cash
+    min_position = 0.01    # review lists smaller holdings: top up or consolidate
+
+    [core]
+    fund = "XYZ.DE"        # the core index fund, held in ASK
 
     [ticker."XYZ.DE"]      # e.g. a broad ETF
     target = 0.10          # fixed target weight
@@ -37,6 +46,8 @@ The targets file (`portfolio/targets.toml`, gitignored) is optional:
     foreign_rate = 0.002
     fx_rate = 0.0025       # currency exchange, when the listing currency isn't the base
     max_share = 0.01       # a trade costing more than this share of it is dropped
+    fund_min = 0           # mutual funds (Nordnet charges no commission on them)
+    fund_rate = 0
 """
 
 import math
@@ -65,6 +76,7 @@ class Limits:
     cash_reserve: float = 0.0
     min_trade: float = 2000.0
     max_new: int = 3
+    min_position: float = 0.01
 
 
 @dataclass
@@ -83,16 +95,21 @@ class Costs:
     foreign_rate: float = 0.002
     fx_rate: float = 0.0025
     max_share: float = 0.01
+    fund_min: float = 0.0  # mutual funds: Nordnet charges no commission
+    fund_rate: float = 0.0
 
-    def of(self, amount: float, home_market: bool, other_currency: bool) -> float:
+    def of(
+        self, amount: float, home_market: bool, other_currency: bool, mutual_fund: bool = False
+    ) -> float:
         """The cost of one trade of `amount`: commission, plus the exchange if needed."""
         if amount <= 0:
             return 0.0
-        minimum, rate = (
-            (self.home_min, self.home_rate)
-            if home_market
-            else (self.foreign_min, self.foreign_rate)
-        )
+        if mutual_fund:
+            minimum, rate = self.fund_min, self.fund_rate
+        elif home_market:
+            minimum, rate = self.home_min, self.home_rate
+        else:
+            minimum, rate = self.foreign_min, self.foreign_rate
         return max(minimum, rate * amount) + (self.fx_rate * amount if other_currency else 0.0)
 
 
@@ -107,13 +124,19 @@ class TargetSettings:
     limits: Limits = field(default_factory=Limits)
     tickers: dict[str, TickerTarget] = field(default_factory=dict)
     costs: Costs = field(default_factory=Costs)
+    core: str | None = None  # the core index fund's ticker ([core] fund)
     source: str | None = None  # the file read, or None for the defaults
 
     def position_cap(self, ticker: str) -> float:
-        """The ticker's own max; else max_position, raised to a fixed target above it."""
+        """
+        The ticker's own max; else none for the core fund; else max_position,
+        raised to a fixed target above it.
+        """
         own = self.tickers.get(ticker)
         if own and own.max is not None:
             return own.max
+        if ticker == self.core:
+            return 1.0
         if own and own.target is not None:
             return max(self.limits.max_position, own.target)
         return self.limits.max_position
@@ -126,7 +149,7 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
         return TargetSettings()
     with open(path, "rb") as f:
         raw = tomllib.load(f)
-    unknown = set(raw) - {"limits", "ticker", "costs"}
+    unknown = set(raw) - {"limits", "ticker", "costs", "core"}
     if unknown:
         raise ValueError(f"{path.name}: unknown section(s) {sorted(unknown)}")
 
@@ -147,8 +170,18 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
             target=_fraction(values.get("target"), f"{ticker} target"),
             max=_fraction(values.get("max"), f"{ticker} max"),
         )
-    for name in ("max_position", "max_sector"):
+    for name in ("max_position", "max_sector", "min_position"):
         _fraction(getattr(limits, name), name)
+
+    core_table = _table(raw.get("core"), f"{path.name}: [core]")
+    if set(core_table) - {"fund"}:
+        raise ValueError(
+            f"{path.name}: [core]: unknown key(s) {sorted(set(core_table) - {'fund'})}"
+        )
+    fund = core_table.get("fund")
+    if fund is not None and (not isinstance(fund, str) or not fund.strip()):
+        raise ValueError(f"{path.name}: [core] fund must be a ticker, got {fund!r}")
+    core = fund.strip().upper() if fund else None
 
     costs = Costs()
     known = {f.name for f in fields(Costs)}
@@ -157,7 +190,7 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
             raise ValueError(f"{path.name}: unknown cost {key!r} (known: {sorted(known)})")
         setattr(costs, key, _limit(value, float, f"{path.name}: {key}"))
     _fraction(costs.max_share, "max_share")
-    return TargetSettings(limits=limits, tickers=tickers, costs=costs, source=str(path))
+    return TargetSettings(limits=limits, tickers=tickers, costs=costs, core=core, source=str(path))
 
 
 def _table(value: Any, what: str) -> dict[str, Any]:
@@ -240,10 +273,10 @@ def target_weights(
     Target weight per holding, and notes on how they were set.
 
     `weights` are the current weights; `cov` covers the holdings with
-    enough history; `exits` get 0; `frozen` (Review, or no history) keep
-    their current weight. Returns ({ticker: target}, notes), where notes
-    lists the fixed, the capped and any weight left unallocated because
-    every holding hit a cap.
+    enough history; `exits` get 0; `frozen` (Review, or no history) and the
+    core fund keep their current weight. Returns ({ticker: target}, notes),
+    where notes lists the fixed, the capped and any weight left unallocated
+    because every holding hit a cap.
     """
     fixed: dict[str, float] = {}
     for ticker, weight in weights.items():
@@ -252,7 +285,7 @@ def target_weights(
             fixed[ticker] = 0.0
         elif own and own.target is not None:
             fixed[ticker] = own.target
-        elif ticker in frozen or ticker not in cov.columns:
+        elif ticker == settings.core or ticker in frozen or ticker not in cov.columns:
             fixed[ticker] = weight
     free = [t for t in weights if t not in fixed]
 
@@ -267,6 +300,7 @@ def target_weights(
         "method": "equal risk contribution",
         "free": len(free),
         "fixed": sorted(t for t in fixed if t not in exits),
+        "core": settings.core if settings.core in weights else None,
         "capped": capped,
         "unallocated": max(0.0, 1.0 - sum(targets.values())),
         "limits": {

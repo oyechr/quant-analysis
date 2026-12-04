@@ -163,7 +163,11 @@ def screen(
         currency=currency,
     )
 
-    stage_labels = {"rank": "  Ranking universe  ", "score": "  Scoring shortlist "}
+    stage_labels = {
+        "rank": "  Ranking universe  ",
+        "prices": "  Fetching prices   ",
+        "score": "  Scoring shortlist ",
+    }
     with stage_progress(stage_labels) as progress:
         result = screener.run(
             resolved.tickers,
@@ -186,7 +190,7 @@ def screen(
             sample = [t for t, r in result.excluded.items() if not r.startswith("filtered")][:8]
             click.echo(f"    no data: {', '.join(sample)}{' ...' if unavailable > 8 else ''}")
 
-    from ..tracking import add_to_watchlist, history_row, load_watchlist
+    from ..tracking import add_to_watchlist, history_row, load_watchlist, screen_thesis
 
     record_history(
         output_dir,
@@ -209,9 +213,8 @@ def screen(
         scored = [(c.ticker, c.scoring) for c in result.scored if c.scoring][:add_top]
         new = [(t, s) for t, s in scored if t not in listed]  # keep existing theses
         for ticker, scoring in new:
-            thesis = (
-                f"screen {resolved.label} ({config_name}): "
-                f"{scoring.composite_score:.0f} {scoring.signal}"
+            thesis = screen_thesis(
+                resolved.label, config_name, scoring.composite_score, scoring.signal
             )
             add_to_watchlist(watchlist_path, [ticker], thesis=thesis)
         already = len(scored) - len(new)

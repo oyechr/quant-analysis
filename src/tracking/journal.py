@@ -35,7 +35,7 @@ layout, without comments or keys it doesn't know.
 import datetime as dt
 import math
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -50,7 +50,7 @@ from ..utils.files import atomic_write_text
 from ..utils.financial import trading_dates
 from ..vetting.render import Section, Table, sections_to_text
 from .history import Row, flag_titles
-from .watchlist import _toml_string
+from .watchlist import WatchItem, _toml_string, is_written
 
 DEFAULT_JOURNAL = JOURNAL
 ACTIONS = ("buy", "add", "trim", "sell")
@@ -120,6 +120,20 @@ class Decision:
 
 
 # ==================== File ====================
+
+
+def written_theses(
+    watchlist: Mapping[str, WatchItem], journal: Sequence[Decision]
+) -> dict[str, str]:
+    """
+    The theses the user wrote, by ticker: an open journal buy or add (the
+    latest), else the watchlist's, unless a screen filled it in.
+    """
+    theses = {t: w.thesis for t, w in watchlist.items() if w.thesis and is_written(w.thesis)}
+    for d in sorted(journal, key=lambda d: d.date):
+        if d.is_open and d.thesis and is_written(d.thesis):
+            theses[d.ticker] = d.thesis
+    return theses
 
 
 def load_journal(path: Path) -> list[Decision]:

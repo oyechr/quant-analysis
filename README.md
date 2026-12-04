@@ -110,7 +110,7 @@ quant screen --list                            # the built-in universes
 ```
 
 - **Universes:** `sp500`, `sp100`, `nasdaq100`, `obx` (from Nasdaq's and Wikipedia's lists, cached for 30 days); `oslo`, `stockholm`, `copenhagen`, `helsinki`, or `nordic` for all four (every company Yahoo lists on the exchange, small caps included, from Yahoo's screener; bonds and duplicate lines, which have no market cap, are left out); `discover` (the last `quant discover` picks); `watchlist`; a ticker file (one or more per line, `#` comments, or a CSV with a `ticker` column); or literal tickers. Mix them freely.
-- **Stage 1, rank:** company info and a year of prices per ticker. Each is ranked against the others on value (earnings yield, book/price), quality (ROE, leverage), momentum (12-1 month return) and low volatility, as percentiles (100 = best).
+- **Stage 1, rank:** company info per ticker, then the filters, then a year of prices for the tickers that passed, so a narrow filter fetches little. Each is ranked against the others on value (earnings yield, book/price), quality (ROE, leverage), momentum (12-1 month return) and low volatility, as percentiles (100 = best).
 - **Stage 2, score:** the full technical, fundamental, risk and valuation analysis for the top N.
 - **The table:** one row per scored ticker, in factor-rank order. Score, Band and Conf are the composite, its band and its confidence (as in `report`). FRank is the stage 1 rank in the universe (1 = best), from the factor percentiles weighted value 25%, quality 25%, momentum 30% and low volatility 20%. Val, Qua, Mom and LVo are those percentiles. A `!` line under a ticker is a data warning, such as stale prices. A high FRank with a low Score means cheap or strong on the simple factors but weak in the full analysis; that's worth a `vet` before trusting either. Neither the score nor the factor rank predicted returns in the backtest, so the screen chooses what to vet, not what to buy.
 - **Filters:**
@@ -275,7 +275,7 @@ quant review --config value --save     # also writes portfolio/review.json + rev
 | Trim | The weight is at least 1.5x its target and 2+ points above it, or the holding moves with a larger one (weekly correlation of 0.80 or more) |
 | Exit* | A Weak or Poor band |
 | Add* | `vet` says Look deeper, the weight is at most its target / 1.5 and 2+ points below it, and it doesn't overlap a larger holding |
-| Hold | Everything else. Funds are only ever Trim or Hold, or Review when a thesis on them broke |
+| Hold | Everything else. Funds are only ever Trim or Hold, or Review when a thesis on them broke. The core fund (`[core]` in `targets.toml`) is never trimmed for its weight or for moving with another holding |
 | Check | No price data, usually a wrong ticker in `portfolio/tickers.csv` |
 
 - **The no-trade band** is the same on both sides: Trim at 1.5x the target and 2+ points over, Add at the target / 1.5 and 2+ points under. A weight inside it is left alone, so being a little off target doesn't cost a trade.
@@ -287,7 +287,8 @@ quant review --config value --save     # also writes portfolio/review.json + rev
   - volatility, and beta against Oslo (OSEBX) and the world (ACWI);
   - the effective number of positions, by value and by risk, and the top-5 and top-10 weights;
   - the sector, country and currency mix, as share of value and share of risk;
-  - factor tilts, and the pairs of holdings that move together.
+  - factor tilts, and the pairs of holdings that move together;
+  - holdings under `min_position` (1% by default), listed as "Small: top up or consolidate". They add work to follow and almost nothing to risk or return.
 - **Targets** are equal risk contribution, within your limits (see [How the numbers work](#portfolio-risk-and-targets)).
 
 #### `quant rebalance`
@@ -299,8 +300,9 @@ Runs `review`, then turns its actions into trades, in this order:
 3. Trim down to the target, and cut any position above the position limit (a ticker's own `max` in `targets.toml`, or its fixed `target` when that is higher).
 4. If a sector is above its limit, sell its lowest-scoring stocks.
 5. Buy Add holdings up to their target, with `--cash` plus what the sales raised.
-6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper and that don't move with a holding: best score first, at most `max_new`. The cash left in an account is split evenly over the new names that can go there; when an even split would make each trade too small or too costly, fewer and larger names are bought.
-7. Round to whole shares and drop trades under `min_trade`, or whose estimated cost is above `max_share` of the trade (1% by default). Exits are always kept.
+6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper, that don't move with a holding, and that have a thesis you wrote: on the watchlist (`quant watchlist add T --thesis "..."`) or in an open journal entry. The text `screen --add-to-watchlist` fills in says where a name came from, not why to buy it, so it doesn't count. Best score first; the `max_new` slots are shared over the accounts with cash, so names for one account can't take them all. The cash left in an account is split evenly over the new names that can go there; when an even split would make each trade too small or too costly, fewer and larger names are bought.
+7. Buy the core fund, if `targets.toml` names one (`[core]`), with the cash left in ASK and any new cash. It isn't bought in AF, where its gains would be taxed; AF cash left over gets a note that moving it to ASK is a withdrawal and a deposit, with no tax on cash.
+8. Round to whole shares (mutual funds are bought for an amount, in units to four decimals) and drop trades under `min_trade`, or whose estimated cost is above `max_share` of the trade (1% by default). Exits are always kept.
 
 ```bash
 quant rebalance                                       # trades from the review alone
@@ -317,7 +319,7 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
   - Sales come from ASK first, where gains are tax-free.
   - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible against gains at the same rate.
   - Cash stays in its account: what a sale raises in ASK can only buy in ASK, and ASK only takes shares in EEA companies, so a US name is bought with AF cash. An EEA buy goes to ASK when it has the cash, otherwise AF. `--cash 50000` is new money and can top up either account; `--cash ASK=8000` is cash already in an account (repeatable).
-- **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). A sale split over ASK and AF is two trades and pays two commissions.
+- **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). Mutual funds (not ETFs) trade without commission at Nordnet (`fund_min`, `fund_rate`). A sale split over ASK and AF is two trades and pays two commissions.
 - **Not included:** spreads.
 
 ### Track
@@ -558,9 +560,9 @@ Many companies report in one currency and trade in another; most Oslo energy nam
 - **Risk share:** a holding's share of the portfolio's variance. The shares sum to 100%.
 - **Factor tilts:** weighted medians over the stocks held: earnings yield (value), ROE (quality), 12-1 month return (momentum) and volatility. They describe the portfolio; they aren't regression loadings.
 - **Targets:** equal risk contribution, meaning every holding contributes the same share of risk. Unlike inverse volatility, this accounts for correlation.
-  - Set first: Exits get 0, Review holdings and short histories keep their weight, and your own targets take their share. The rest is shared out by equal risk.
-  - Caps: positions up to 10% and sectors up to 35% by default (funds are exempt). What a cap removes goes to the other holdings.
-  - A broad ETF moves with everything, so equal risk keeps it small. Give it a fixed target in `targets.toml` if you want more.
+  - Set first: Exits get 0, Review holdings, short histories and the core fund keep their weight, and your own targets take their share. The rest is shared out by equal risk.
+  - Caps: positions up to 10% and sectors up to 35% by default (funds are exempt from the sector cap). A fixed target above 10% raises that holding's cap to its target, and the core fund has no cap unless you give it a `max`. What a cap removes goes to the other holdings.
+  - A broad index fund moves with everything, so equal risk keeps it small. Name it the core fund (`[core]` in `targets.toml`) to keep it at its weight and give it the cash left in ASK, or give it a fixed target.
 
 ### Data and caching
 
@@ -621,7 +623,11 @@ max_position = 0.10    # of the portfolio
 max_sector = 0.35
 cash_reserve = 0       # base currency, kept out of buys
 min_trade = 2000       # base currency; smaller trades are dropped
-max_new = 3            # new names per rebalance
+max_new = 3            # new names per rebalance, shared over the accounts with cash
+min_position = 0.01    # review lists smaller holdings
+
+[core]                 # a broad, cheap index fund that takes the cash left in ASK
+fund = "XYZ.DE"        # keeps its weight, with no position cap unless [ticker] gives it a max
 
 [ticker."XYZ.DE"]      # e.g. a broad ETF
 target = 0.10          # a fixed target, held even above max_position; or max = 0.05 for a cap of its own
@@ -633,6 +639,8 @@ foreign_min = 49       # the same for other markets
 foreign_rate = 0.002
 fx_rate = 0.0025       # currency exchange, when the listing isn't in NOK
 max_share = 0.01       # a trade costing more than this share of it is dropped
+fund_min = 0           # mutual funds: no commission at Nordnet
+fund_rate = 0
 ```
 
 **`watchlist.toml`:**

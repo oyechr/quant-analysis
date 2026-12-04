@@ -420,3 +420,24 @@ def test_cli_review_rejects_a_bad_targets_file(review_market, tmp_path):
     result = CliRunner().invoke(cli, ["review", str(portfolio), "--targets", str(targets)])
     assert result.exit_code != 0
     assert "unknown limit 'max_positon'" in result.output
+
+
+class TestCoreFund:
+    def test_holds_even_when_it_moves_with_a_larger_holding(self):
+        core = _review(is_fund=True, is_core=True, moves_with=("BIG", 0.9))
+        assert decide_action(core) == (HOLD, ["core fund: takes the cash left in ASK"])
+        # Another fund moving with it is still a Trim
+        other = _review(is_fund=True, moves_with=("CORE", 0.89))
+        assert decide_action(other)[0] == TRIM
+
+    def test_small_positions_are_listed_except_exits(self):
+        reviews = [
+            _review(ticker="BIG", value=9000.0, weight=0.9),
+            _review(ticker="TINY", value=50.0, weight=0.005),
+            _review(ticker="GOING", value=80.0, weight=0.008),
+        ]
+        reviews[2].action = EXIT
+        summary = summarize_portfolio(reviews, pd.DataFrame(), "NOK", min_position=0.01)
+        assert summary["small_positions"] == [{"ticker": "TINY", "weight": 0.005}]
+        text = render_text({"holdings": [], "summary": summary})
+        assert "Small (under 1%): TINY 0.5%; top up or consolidate" in text

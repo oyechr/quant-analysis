@@ -35,15 +35,18 @@ from .journal import (
     save_journal,
     snapshot_row,
     summarize_outcomes,
+    written_theses,
 )
 from .watchlist import (
     DEFAULT_WATCHLIST,
     WatchItem,
     add_to_watchlist,
+    is_written,
     load_watchlist,
     remove_from_watchlist,
     render_watchlist,
     save_watchlist,
+    screen_thesis,
 )
 
 __all__ = [
@@ -64,6 +67,7 @@ __all__ = [
     "flag_titles",
     "history_path",
     "history_row",
+    "is_written",
     "load_history",
     "load_journal",
     "load_watchlist",
@@ -77,8 +81,10 @@ __all__ = [
     "render_watchlist",
     "save_journal",
     "save_watchlist",
+    "screen_thesis",
     "snapshot_row",
     "summarize_outcomes",
+    "written_theses",
     "summary_line",
     "track_changes",
 ]

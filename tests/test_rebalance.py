@@ -79,8 +79,8 @@ def _r(
     )
 
 
-def _candidate(ticker, score, call="Look deeper", price=50.0, **kwargs):
-    c = _r(ticker, value=0.0, price=price, score=score, call=call, **kwargs)
+def _candidate(ticker, score, call="Look deeper", price=50.0, thesis="Written thesis", **kwargs):
+    c = _r(ticker, value=0.0, price=price, score=score, call=call, thesis=thesis, **kwargs)
     c.holding.shares = 0.0
     c.value = None
     return c
@@ -581,3 +581,91 @@ def test_parse_cash():
         _parse_cash(("ASK=lots",))
     with pytest.raises(click.BadParameter):
         _parse_cash(("-5",))
+
+
+class TestPhase16:
+    """A written thesis before a new name, slots per account, and the core fund."""
+
+    def test_a_candidate_without_a_written_thesis_is_not_bought(self):
+        holdings = [_r("A", value=10_000.0)]
+        p = _propose(holdings, [_candidate("NEW", 75.0, thesis=None)], cash=5000.0)
+        assert p.trades == []
+        assert p.notes == [
+            "NEW: not bought (no written thesis: add one on the watchlist or in the journal)"
+        ]
+
+    def test_new_name_slots_are_shared_over_the_accounts_with_cash(self):
+        # Three Norwegian names outscore the US one, but AF has cash of its own
+        holdings = [
+            _r("A", value=10_000.0, positions=[AccountPosition("ASK", 100, 100.0)]),
+            _r("B", value=10_000.0, positions=[AccountPosition("AF", 100, 100.0)]),
+        ]
+        candidates = [
+            *(
+                _candidate(t, s, country="Norway")
+                for t, s in (("N1", 80.0), ("N2", 78.0), ("N3", 76.0))
+            ),
+            _candidate("US", 70.0, country="United States"),
+        ]
+        settings = TargetSettings(limits=Limits(**{**LOOSE, "max_new": 2}), costs=FREE)
+        p = propose_trades(
+            holdings, candidates, settings, account_cash={"ASK": 6000.0, "AF": 5000.0}
+        )
+        buys = _trades(p, BUY)
+        assert set(buys) == {"N1", "US"}
+        assert (buys["N1"].account, buys["N1"].amount) == ("ASK", 6000.0)
+        assert (buys["US"].account, buys["US"].amount) == ("AF", 5000.0)
+        assert "N2: not bought (already 1 new names in ASK)" in p.notes
+
+    def _accounts(self):
+        return [
+            _r("A", value=10_000.0, positions=[AccountPosition("ASK", 100, 100.0)]),
+            _r("B", value=10_000.0, positions=[AccountPosition("AF", 100, 100.0)]),
+        ]
+
+    def _core(self, held=0.0):
+        positions = [AccountPosition("ASK", held / 300.0, 300.0)] if held else []
+        core = _r("CORE", value=held, price=300.0, sector="Fund", positions=positions,
+                  is_fund=True, mutual_fund=True, is_core=True)  # fmt: skip
+        if not held:
+            core.holding.shares, core.value = 0.0, None
+        return core
+
+    def test_the_cash_left_in_ask_buys_the_core_fund_in_units(self):
+        costs = Costs(home_min=29.0, foreign_min=49.0, max_share=0.01)  # fund_min stays 0
+        settings = TargetSettings(
+            limits=Limits(**{**LOOSE, "min_trade": 1000}), costs=costs, core="CORE"
+        )
+        p = propose_trades(
+            self._accounts(), [], settings, account_cash={"ASK": 5000.0, "AF": 3000.0},
+            core=self._core(),
+        )  # fmt: skip
+        (trade,) = p.trades
+        assert (trade.ticker, trade.account, trade.new) == ("CORE", "ASK", True)
+        assert trade.shares == pytest.approx(16.6666) and trade.cost == 0.0
+        assert not trade.from_score and trade.reason == "core fund: the cash left in ASK"
+        assert p.notes == [
+            "CORE: not bought with the 3,000 left in AF; the core fund belongs in ASK, "
+            "so move the cash there (a withdrawal and a deposit; no tax on cash)"
+        ]
+
+    def test_new_names_come_before_the_core_fund(self):
+        settings = TargetSettings(limits=Limits(**LOOSE), costs=FREE, core="CORE")
+        p = propose_trades(
+            [*self._accounts(), self._core(held=6000.0)],
+            [_candidate("NO", 75.0, country="Norway")],
+            settings,
+            account_cash={"ASK": 4000.0},
+        )
+        assert list(_trades(p, BUY)) == ["NO"]
+        assert _trades(p)["NO"].amount == 4000.0
+
+    def test_a_held_core_fund_above_the_position_limit_is_kept_and_topped_up(self):
+        limits = Limits(**{**LOOSE, "max_position": 0.1})
+        settings = TargetSettings(limits=limits, costs=FREE, core="CORE")
+        # A and B have caps of their own, so only the core fund is over 10%
+        settings.tickers.update(A=TickerTarget(max=1.0), B=TickerTarget(max=1.0))
+        p = propose_trades(
+            [*self._accounts(), self._core(held=9000.0)], [], settings, account_cash={"ASK": 3000.0}
+        )
+        assert [(t.ticker, t.side, t.amount) for t in p.trades] == [("CORE", BUY, 3000.0)]

@@ -1,9 +1,10 @@
 """
 Two-stage stock screener
 
-Stage 1 (cheap, whole universe): company info + one year of prices per ticker,
-apply filters, then rank cross-sectionally with the multi-factor model
-(value, quality, momentum, low volatility).
+Stage 1 (cheap, whole universe): company info per ticker, the filters (they
+read only the info), then one year of prices for what passed, and a
+cross-sectional rank with the multi-factor model (value, quality, momentum,
+low volatility).
 
 Stage 2 (expensive, top N only): the full analysis pipeline and composite
 score for the best factor-ranked candidates. Stage-1 data lands in the cache,
@@ -222,32 +223,43 @@ class Screener:
         tickers = list(dict.fromkeys(t.upper() for t in tickers))
         excluded: dict[str, str] = {}
 
-        # ---- Stage 1: info + prices for everyone ----
-        fetched: dict[str, tuple[dict[str, Any], pd.DataFrame]] = {}
-        for i, (ticker, data, error) in enumerate(
-            run_concurrently(self._fetch_stage1, tickers, workers=self.workers), 1
+        # ---- Stage 1: info for everyone, the filters, then prices for what's left ----
+        # The filters read only the info, so a filtered company costs one request,
+        # not two (a Nordic screen is about 1,350 companies; Yahoo throttles)
+        infos: dict[str, dict[str, Any]] = {}
+        for i, (ticker, info, error) in enumerate(
+            run_concurrently(self._fetch_info, tickers, workers=self.workers), 1
         ):
             if progress:
                 progress("rank", i, len(tickers))
-            if error is not None or data is None:
+            if error is not None or info is None:
                 excluded[ticker] = f"data unavailable: {error}"
                 continue
-            fetched[ticker] = data
+            infos[ticker] = info
 
         currency = None
         if filters.caps_active:
-            currency = major_currency(
-                filters.currency or cap_currency(info for info, _ in fetched.values())
-            )[0]
+            currency = major_currency(filters.currency or cap_currency(infos.values()))[0]
         cap_rate = self._cap_rates(currency) if currency else None
-        stage1: dict[str, tuple[dict[str, Any], pd.DataFrame]] = {}
-        for ticker, (info, prices) in fetched.items():
+        kept: list[str] = []
+        for ticker, info in infos.items():
             rate = cap_rate(info.get("currency") or str(currency)) if cap_rate else 1.0
             reason = filters.rejection_reason(info, rate, currency or "")
             if reason:
                 excluded[ticker] = f"filtered: {reason}"
+            else:
+                kept.append(ticker)
+
+        stage1: dict[str, tuple[dict[str, Any], pd.DataFrame]] = {}
+        for i, (ticker, prices, error) in enumerate(
+            run_concurrently(self._fetch_prices, kept, workers=self.workers), 1
+        ):
+            if progress:
+                progress("prices", i, len(kept))
+            if error is not None or prices is None:
+                excluded[ticker] = f"data unavailable: {error}"
                 continue
-            stage1[ticker] = (info, prices)
+            stage1[ticker] = (infos[ticker], prices)
 
         candidates = {t: ScreenCandidate(ticker=t, info=info) for t, (info, _) in stage1.items()}
 
@@ -311,11 +323,13 @@ class Screener:
 
         return rate
 
-    def _fetch_stage1(self, ticker: str) -> tuple[dict[str, Any], pd.DataFrame]:
-        use_cache = self.options.use_cache
-        prices = self.fetcher.fetch_ticker(ticker, period=STAGE1_PERIOD, use_cache=use_cache)
-        info = self.fetcher.get_ticker_info(ticker, use_cache=use_cache)
-        return info, prices
+    def _fetch_info(self, ticker: str) -> dict[str, Any]:
+        return self.fetcher.get_ticker_info(ticker, use_cache=self.options.use_cache)
+
+    def _fetch_prices(self, ticker: str) -> pd.DataFrame:
+        return self.fetcher.fetch_ticker(
+            ticker, period=STAGE1_PERIOD, use_cache=self.options.use_cache
+        )
 
     def _analyze(self, candidate: ScreenCandidate):
         return analyze_ticker(candidate.ticker, self.fetcher, self.options)

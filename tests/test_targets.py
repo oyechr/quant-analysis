@@ -191,3 +191,54 @@ class TestLoadTargets:
         path.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=message):
             load_targets(path)
+
+
+class TestCoreFund:
+    def test_read_from_the_targets_file(self, tmp_path):
+        path = tmp_path / "targets.toml"
+        path.write_text(
+            '[limits]\nmin_position = 0.02\n\n[core]\nfund = " xyz.de "\n', encoding="utf-8"
+        )
+        settings = load_targets(path)
+        assert settings.core == "XYZ.DE"
+        assert settings.limits.min_position == 0.02
+        assert load_targets(tmp_path / "missing.toml").core is None
+
+    @pytest.mark.parametrize(
+        "text, message",
+        [
+            ("[core]\nfund = 3\n", "must be a ticker"),
+            ("[core]\nfund = ''\n", "must be a ticker"),
+            ("[core]\nfunds = 'XYZ.DE'\n", "unknown key"),
+            ("[limits]\nmin_position = 2\n", "between 0 and 1"),
+        ],
+    )
+    def test_mistakes_are_reported(self, tmp_path, text, message):
+        path = tmp_path / "targets.toml"
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            load_targets(path)
+
+    def test_no_position_cap_unless_its_own_max(self):
+        settings = TargetSettings(limits=Limits(max_position=0.1), core="CORE")
+        assert settings.position_cap("CORE") == 1.0
+        assert settings.position_cap("OTHER") == 0.1
+        settings.tickers["CORE"] = TickerTarget(max=0.3)
+        assert settings.position_cap("CORE") == 0.3
+
+    def test_keeps_its_weight_and_the_rest_share_what_is_left(self):
+        settings = TargetSettings(limits=Limits(max_position=1.0, max_sector=1.0), core="T0")
+        targets, notes = _targets({"T0": 0.4, "T1": 0.3, "T2": 0.3}, settings=settings)
+        assert targets["T0"] == pytest.approx(0.4)
+        assert targets["T1"] == pytest.approx(0.3) and targets["T2"] == pytest.approx(0.3)
+        assert notes["core"] == "T0" and "T0" in notes["fixed"]
+
+
+def test_mutual_funds_pay_no_commission_by_default():
+    from src.portfolio.targets import Costs
+
+    costs = Costs()
+    assert costs.of(10_000.0, home_market=False, other_currency=False, mutual_fund=True) == 0.0
+    # The exchange still applies to a fund quoted in another currency
+    assert costs.of(10_000.0, home_market=False, other_currency=True, mutual_fund=True) == 25.0
+    assert costs.of(10_000.0, home_market=False, other_currency=False) == 49.0

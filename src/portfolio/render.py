@@ -148,6 +148,12 @@ def _portfolio_section(data: dict[str, Any]) -> Section:
 
     for flag in summary.get("concentration_flags") or []:
         blocks.append(f"!  {flag}")
+    small = summary.get("small_positions") or []
+    if small:
+        listed = ", ".join(f"{s['ticker']} {s['weight']:.1%}" for s in small)
+        blocks.append(
+            f"Small (under {summary.get('min_position', 0):.0%}): {listed}; top up or consolidate"
+        )
 
     groups = [
         (label, exposure.get(key) or [])
@@ -277,6 +283,8 @@ def _targets_note(notes: dict[str, Any]) -> str:
     )
     if notes.get("fixed"):
         text += "; fixed: " + ", ".join(notes["fixed"])
+    if notes.get("core"):
+        text += f"; core fund {notes['core']} keeps its weight, with no position cap"
     if notes.get("capped"):
         text += "; capped: " + ", ".join(notes["capped"])
     if notes.get("unallocated", 0) > 0.0005:

@@ -595,3 +595,21 @@ class TestToast:
     def test_other_platforms_skip(self, monkeypatch):
         monkeypatch.setattr(notify.sys, "platform", "linux")
         assert notify.toast("t", "m") is False
+
+
+def test_written_theses_skip_screen_text_and_prefer_the_journal():
+    from src.tracking import WatchItem, written_theses
+
+    day = date(2026, 12, 1)
+    watchlist = {
+        "AAA": WatchItem("AAA", day, "screen oslo (default): 75 Sound"),
+        "BBB": WatchItem("BBB", day, "Cheap if rates fall"),
+        "CCC": WatchItem("CCC", day, "Old reason"),
+        "DDD": WatchItem("DDD", day, None),
+    }
+    journal = [
+        Decision("CCC", day, "buy", thesis="New reason"),
+        Decision("EEE", day, "buy", thesis="Closed reason", closed=date(2026, 12, 2)),
+        Decision("FFF", day, "sell", thesis="A sale"),
+    ]
+    assert written_theses(watchlist, journal) == {"BBB": "Cheap if rates fall", "CCC": "New reason"}

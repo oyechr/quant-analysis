@@ -12,9 +12,14 @@ Tickers you are following, kept in `watchlist.toml` in the repo root
 
 Target and stop are prices in the listing currency. The file is meant to be
 editable by hand; `quant watchlist add/rm` rewrite it in the same layout.
+
+A thesis `screen --add-to-watchlist` fills in ("screen oslo (default): 75
+Sound") records where the name came from, not a reason to buy it, so
+`rebalance` doesn't count it as written (`is_written`).
 """
 
 import json
+import re
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -27,6 +32,18 @@ from ..vetting.render import Section, Table, sections_to_text
 from .history import Row
 
 DEFAULT_WATCHLIST = WATCHLIST
+
+_SCREEN_THESIS = re.compile(r"^screen .+ \([^()]+\): \d+ \S")
+
+
+def screen_thesis(universe: str, preset: str, score: float, signal: str | None) -> str:
+    """The thesis `screen --add-to-watchlist` fills in: where the name came from."""
+    return f"screen {universe} ({preset}): {score:.0f} {signal}"
+
+
+def is_written(thesis: str | None) -> bool:
+    """A thesis the user wrote, not the text a screen filled in."""
+    return bool(thesis and thesis.strip()) and not _SCREEN_THESIS.match(thesis or "")
 
 
 @dataclass

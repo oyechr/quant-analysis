@@ -125,6 +125,8 @@ class HoldingReview:
     reasons: list[str] = field(default_factory=list)
     vet: dict[str, Any] = field(default_factory=dict)  # VetResult.to_dict()
     is_fund: bool = False
+    mutual_fund: bool = False  # not an ETF: no commission at Nordnet
+    is_core: bool = False  # the core index fund ([core] in targets.toml)
     sector: str | None = None
     country: str | None = None
     # earnings_yield, roe (from Yahoo info) for the factor tilts
@@ -141,6 +143,7 @@ class HoldingReview:
     gain_pct: float | None = None
     moves_with: tuple[str, float] | None = None  # larger holding, correlation
     thesis_broken: list[str] = field(default_factory=list)  # from the journal
+    thesis: str | None = None  # a candidate's written thesis (watchlist or journal)
     error: str | None = None
 
     @property
@@ -177,6 +180,7 @@ class HoldingReview:
             "signal": self.signal,
             "score": self.score,
             "is_fund": self.is_fund,
+            "is_core": self.is_core,
             "sector": self.sector,
             "country": self.country,
             "characteristics": self.characteristics,
@@ -383,6 +387,8 @@ def review_portfolio(
         if review.value and total:
             review.weight = review.value / total
 
+    if targets.core in reviews:
+        reviews[targets.core].is_core = True
     exposure = _exposure(list(reviews.values()), market)
     target_notes = _set_targets(list(reviews.values()), exposure, targets)
     _find_overlaps(list(reviews.values()), exposure.correlations)
@@ -404,6 +410,7 @@ def review_portfolio(
                 base_currency,
                 exposure.summary,
                 sector_limit=targets.limits.max_sector,
+                min_position=targets.limits.min_position,
             ),
             "targets": target_notes,
         },
@@ -422,6 +429,7 @@ def apply_vet(review: HoldingReview, data: dict[str, Any], info: dict[str, Any])
 def apply_info(review: HoldingReview, info: dict[str, Any]) -> None:
     """The facts a review takes from Yahoo info: fund or not, sector, country, price, currency."""
     review.is_fund = is_fund(info, review.holding.name)
+    review.mutual_fund = str(info.get("quote_type") or "").upper() == "MUTUALFUND"
     review.sector = "Fund" if review.is_fund else _clean(info.get("sector"))
     review.country = _clean(info.get("country"))
     review.characteristics = characteristics(info)
@@ -608,12 +616,14 @@ def decide_action(review: HoldingReview) -> tuple[str, list[str]]:
     trims: list[str] = []
     if is_overweight(weight, target):
         trims.append(f"weight {_weights(weight, target)}")
-    if review.moves_with:
+    if review.moves_with and not review.is_core:
         other, corr = review.moves_with
         trims.append(f"moves with {other}, a larger holding (correlation {corr:.2f})")
     if trims:
         return TRIM, _with_tax_note(review, trims)
 
+    if review.is_core:
+        return HOLD, ["core fund: takes the cash left in ASK"]
     if review.is_fund:
         return HOLD, ["fund: judged on weight and overlap only"]
     if call == LOOK_DEEPER:
@@ -654,10 +664,12 @@ def summarize_portfolio(
     base_currency: str,
     exposure: dict[str, Any] | None = None,
     sector_limit: float = Limits.max_sector,
+    min_position: float = Limits.min_position,
 ) -> dict[str, Any]:
     """
     Portfolio totals, concentration and overlap; `exposure` from
-    `measure_exposure`, `sector_limit` from the targets file.
+    `measure_exposure`, `sector_limit` and `min_position` from the targets
+    file. Holdings under `min_position` (not being sold) are listed as small.
     """
     exposure = exposure or {}
     valued = [r for r in reviews if r.value is not None and r.weight is not None]
@@ -700,6 +712,12 @@ def summarize_portfolio(
         ),
         "by_sector": by_sector,
         "concentration_flags": flags,
+        "small_positions": [
+            {"ticker": r.holding.ticker, "weight": r.weight}
+            for r in sorted(valued, key=lambda r: r.weight or 0.0)
+            if (r.weight or 0.0) < min_position and r.action != EXIT
+        ],
+        "min_position": min_position,
         "correlated_pairs": [
             {"pair": list(p["pair"]), "correlation": p["correlation"]} for p in pairs
         ],

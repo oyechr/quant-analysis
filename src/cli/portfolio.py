@@ -231,11 +231,14 @@ def rebalance(
       3. Trim, or above the position limit: sell down to target or cap
       4. Sector above its limit: sell its lowest-scoring stocks
       5. Add: buy up to target, from --cash plus what the sales raised
-      6. Candidates with a Look deeper verdict that don't move with a
-         holding: best score first, at most max_new, sharing the cash left
-         in the account they go into (fewer, larger buys if a split is
-         too small or too costly)
-      7. Whole shares; trades under min_trade are dropped
+      6. Candidates with a Look deeper verdict, a thesis you wrote (on
+         the watchlist or in the journal) and no overlap with a holding:
+         best score first, max_new slots shared over the accounts with
+         cash, splitting the cash left in the account they go into
+         (fewer, larger buys if a split is too small or too costly)
+      7. The core fund ([core] in --targets): the cash left in ASK
+      8. Whole shares (fund units for mutual funds); trades under
+         min_trade are dropped
 
     Sales come from ASK first; AF sales at a gain show the estimated tax.
     Cash stays in its account: ASK cash buys EEA companies only, so
@@ -260,6 +263,7 @@ def rebalance(
         ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, as_json
     )
     tickers = _candidate_tickers(candidates, ctx.obj["watchlist_file"])
+    theses = _written_theses(ctx.obj["watchlist_file"], Path(journal_file))
     if tickers and not as_json:
         echo_status(f"  Vetting {len(tickers)} candidate(s)...")
     proposal = rebalance_portfolio(
@@ -273,6 +277,7 @@ def rebalance(
         workers=workers,
         data_dir=ctx.obj["output_dir"],
         progress=None if as_json else echo_progress,
+        theses=theses,
     )
     data = proposal.to_dict()
     click.echo(to_json(data) if as_json else render_proposal_text(data))
@@ -350,6 +355,16 @@ def _candidate_tickers(candidates: str, watchlist_path: Path) -> list[str]:
         elif part:
             tickers.append(part.upper())
     return list(dict.fromkeys(tickers))
+
+
+def _written_theses(watchlist_path: Path, journal_path: Path) -> dict[str, str]:
+    """The theses you wrote, by ticker: the journal's open buys, else the watchlist's."""
+    from ..tracking import load_journal, load_watchlist, written_theses
+
+    try:
+        return written_theses(load_watchlist(watchlist_path), load_journal(journal_path))
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 def _options(ctx, config_name) -> AnalysisOptions:

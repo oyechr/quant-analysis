@@ -13,19 +13,27 @@ The steps are explicit and run in order (see `propose_trades`):
 5. Cash (--cash, plus what the sales raised, minus the reserve) buys Add
    holdings up to their target, largest shortfall first.
 6. Then candidates: a Look deeper verdict, not moving with a holding
-   (weekly correlation >= 0.80), best score first, at most `max_new`. The
-   cash left in an account is split evenly over the new names that can go
-   there; when an even split would make each trade cost more than
+   (weekly correlation >= 0.80), and a thesis the user wrote (on the
+   watchlist, not the text `screen --add-to-watchlist` fills in, or an open
+   journal entry); best score first. The `max_new` slots are shared over the
+   accounts with cash, so one account's names can't take them all. The cash
+   left in an account is split evenly over the new names that can go there;
+   when an even split would make each trade cost more than
    `costs.max_share` or fall under `min_trade`, fewer and larger names are
    bought. Each is cut to fit the limits.
-7. Whole shares only; trades under `min_trade` are dropped (Exits aren't),
+7. The core fund (`[core]` in targets.toml), if set: the cash left in ASK
+   (and any new cash) buys it. It isn't bought in AF, where it would be
+   taxed; AF cash left over gets a note that moving it to ASK is a
+   withdrawal and a deposit.
+8. Whole shares only; trades under `min_trade` are dropped (Exits aren't),
    and so are trades whose estimated cost is above `costs.max_share` of them.
 
 Costs (targets.Costs, `[costs]` in targets.toml): commission per trade, the
 minimum or a share of the amount, at the home (Nordic) or foreign rate, plus
 the currency exchange when the listing currency isn't the base. They come out
 of the cash, and each trade shows its own. A sale split over two accounts is
-two trades and pays two commissions.
+two trades and pays two commissions. Mutual funds (not ETFs) have no
+commission at Nordnet (`fund_min`, `fund_rate`).
 
 Accounts: sales come from ASK (and IPS) first, where gains are tax-free. A
 sale in AF shows the estimated tax at `AF_TAX_RATE` (negative for a loss,
@@ -44,7 +52,7 @@ pool, and its buys are marked "ASK or AF" or "AF only".
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -84,6 +92,7 @@ logger = logging.getLogger(__name__)
 AF_TAX_RATE = 0.3784  # 22% on gains, grossed up by 1.72 (2025-2026)
 SELL, BUY = "Sell", "Buy"
 CASH = "Cash"  # the line for uninvested cash in the after-trade mix
+FUND_UNITS = 10_000  # mutual fund units are bought to 4 decimals
 NEW_CASH = "new cash"  # --cash: not in an account yet, deposited where it's spent
 
 EEA_COUNTRIES = frozenset(
@@ -216,15 +225,17 @@ def propose_trades(
     cash: float = 0.0,
     base_currency: str = "NOK",
     account_cash: dict[str, float] | None = None,
+    core: HoldingReview | None = None,
 ) -> Proposal:
     """
     The trades for one review, in the order of the module docstring.
 
     `holdings` come from `review_portfolio` (actions, targets, values and
     prices in the base currency); `candidates` are vetted reviews with no
-    shares. `cash` is new money for any account, `account_cash` cash already
-    in an account (by its label). Amounts are in the base currency; targets
-    are fractions of the holdings plus all the cash.
+    shares, each with its written `thesis` (or None). `cash` is new money for
+    any account, `account_cash` cash already in an account (by its label).
+    `core` is the core fund's review when it isn't held yet. Amounts are in
+    the base currency; targets are fractions of the holdings plus all the cash.
     """
     limits, costs = settings.limits, settings.costs
     account_cash = {a: v for a, v in (account_cash or {}).items() if v}
@@ -265,6 +276,7 @@ def propose_trades(
             home_market=is_home_market(r.holding.ticker),
             other_currency=major_currency(r.listing_currency or base_currency)[0]
             != base_currency.upper(),
+            mutual_fund=r.mutual_fund,
         )
 
     def too_costly(ticker: str, reason: str, cost: float, value: float) -> bool:
@@ -329,7 +341,13 @@ def propose_trades(
             pools[account] -= own
         pools[NEW_CASH] -= amount - own
 
-    def buy(r: HoldingReview, amount: float, reason: str, account: str | None = None) -> float:
+    def buy(
+        r: HoldingReview,
+        amount: float,
+        reason: str,
+        account: str | None = None,
+        from_score: bool = True,
+    ) -> float:
         ticker, price = r.holding.ticker, r.price_base or 0.0
         account = account or pick_account(r, amount)
         if account is None:
@@ -343,10 +361,19 @@ def propose_trades(
         room = [amount, cap(ticker) * total - amounts.get(ticker, 0.0), available]
         if sector not in EXEMPT_SECTORS:
             room.append(limits.max_sector * total - sector_total(sector))
-        n = math.floor(max(0.0, min(room)) / price) if price > 0 else 0
-        # The cost comes out of the same cash: one share fewer until both fit
+
+        def units(value: float) -> float:
+            """Whole shares; a mutual fund is bought for an amount, in units to 4 decimals."""
+            if price <= 0:
+                return 0
+            if r.mutual_fund:
+                return math.floor(max(0.0, value) / price * FUND_UNITS) / FUND_UNITS
+            return math.floor(max(0.0, value) / price)
+
+        n = units(min(room))
+        # The cost comes out of the same cash: fewer shares until both fit
         while n > 0 and n * price + cost_of(r, n * price) > available:
-            n -= 1
+            n = units(available - cost_of(r, n * price)) if r.mutual_fund else n - 1
         value = n * price
         cost = cost_of(r, value)
         if value <= 0 or value < limits.min_trade:
@@ -368,7 +395,7 @@ def propose_trades(
         proposal.spent += value
         spend(account, value + cost)
         label = buy_account(r) if account == NEW_CASH else account
-        if r.is_fund and account.upper() in TAX_FREE_ACCOUNTS:
+        if r.is_fund and account.upper() in TAX_FREE_ACCOUNTS and not r.is_core:
             label += " (check ASK eligibility)"
         proposal.trades.append(
             Trade(
@@ -382,7 +409,7 @@ def propose_trades(
                 new=r.holding.shares == 0,
                 cost=cost,
                 # Add holdings and new names both rest on a Look deeper verdict
-                from_score=True,
+                from_score=from_score,
             )
         )
         return value
@@ -456,29 +483,66 @@ def propose_trades(
             proposal.notes.append(f"{c.holding.ticker}: not bought ({why_not})")
         else:
             eligible.append(c)
-    bought = 0
+    # The new-name slots, shared over the accounts with cash (most cash first)
+    with_cash = [a for a in known or [NEW_CASH] if money(a) > 0 and money(a) >= limits.min_trade]
+    slots = _share_slots(limits.max_new, sorted(with_cash, key=money, reverse=True))
+    used = dict.fromkeys(slots, 0)
     for i, c in enumerate(eligible):
+        ticker = c.holding.ticker
         reason = f"new: {c.call} {c.score or 0:.0f}/100"
-        if bought >= limits.max_new:
-            proposal.notes.append(
-                f"{c.holding.ticker}: not bought (already {limits.max_new} new names)"
-            )
-            continue
         account = pick_account(c, limits.min_trade)
         if account is None:
             buy(c, 0.0, reason)  # notes that no account can hold it
             continue
-        rivals = eligible[i : i + limits.max_new - bought]
-        sharing = sum(1 for x in rivals if account in accounts_for(x))
+        where = f" in {account}" if known else ""
+        if account in slots and used[account] >= slots[account]:
+            proposal.notes.append(
+                f"{ticker}: not bought (already {slots[account]} new names{where})"
+                if slots[account]
+                else f"{ticker}: not bought (no new-name slot{where}; max_new {limits.max_new})"
+            )
+            continue
+        left = slots.get(account, 1) - used.get(account, 0)
+        sharing = len([x for x in eligible[i:] if account in accounts_for(x)][:left])
         pot = money(account)
         size = next((pot / n for n in range(sharing, 0, -1) if fits(c, pot / n)), pot)
         if buy(c, size, reason, account) > 0:
-            bought += 1
+            used[account] = used.get(account, 0) + 1
+
+    # 7. The core fund: the cash left in ASK (and new cash)
+    if settings.core:
+        fund = next((r for r in valued if r.holding.ticker == settings.core), None) or core
+        homes = [a for a in known if a.upper() in TAX_FREE_ACCOUNTS] if known else [NEW_CASH]
+        if fund is None or not fund.price_base:
+            proposal.notes.append(f"{settings.core}: the core fund, but it has no price")
+        elif fund.holding.ticker in frozen:
+            proposal.notes.append(f"{settings.core}: the core fund, but it's under Review")
+        elif homes and money(homes[0]) >= max(
+            limits.min_trade, 0.0 if fund.mutual_fund else fund.price_base
+        ):
+            where = f" in {homes[0]}" if known else ""
+            buy(fund, money(homes[0]), f"core fund: the cash left{where}", homes[0], False)
+        for account in (a for a in known if a.upper() in TAXABLE_ACCOUNTS and homes):
+            idle = pools.get(account, 0.0)
+            if idle >= max(limits.min_trade, 1.0):
+                proposal.notes.append(
+                    f"{settings.core}: not bought with the {idle:,.0f} left in {account}; "
+                    f"the core fund belongs in {homes[0]}, so move the cash there "
+                    "(a withdrawal and a deposit; no tax on cash)"
+                )
 
     proposal.shares_after = {t: n for t, n in shares.items() if n > 0}
     if known:
         proposal.cash_by_account = {a: v for a, v in pools.items() if abs(v) >= 0.5}
     return proposal
+
+
+def _share_slots(slots: int, accounts: list[str]) -> dict[str, int]:
+    """`slots` spread evenly over the accounts; the first ones get any remainder."""
+    if not accounts:
+        return {}
+    each, extra = divmod(slots, len(accounts))
+    return {a: each + (1 if i < extra else 0) for i, a in enumerate(accounts)}
 
 
 def _positions(h: Holding) -> list[AccountPosition]:
@@ -505,6 +569,8 @@ def _not_a_buy(c: HoldingReview, held: bool) -> str | None:
         return f"moves with {c.moves_with[0]} ({c.moves_with[1]:.2f})"
     if not c.price_base:
         return "no price"
+    if not c.thesis:
+        return "no written thesis: add one on the watchlist or in the journal"
     return None
 
 
@@ -576,8 +642,13 @@ def rebalance_portfolio(
     workers: int = DEFAULT_WORKERS,
     data_dir: str = "data",
     progress: Callable[[str, Exception | None], None] | None = None,
+    theses: Mapping[str, str] | None = None,
 ) -> Proposal:
-    """Vet the candidates, propose trades, and measure the exposure after them."""
+    """
+    Vet the candidates, propose trades, and measure the exposure after them.
+    `theses` are the user's written theses by ticker (`written_theses`): a
+    candidate without one isn't bought.
+    """
     fetcher = fetcher or DataFetcher(cache_dir=data_dir)
     options = options or AnalysisOptions(include_context=False)
     market = MarketData(fetcher, review.base_currency, options.use_cache)
@@ -591,10 +662,17 @@ def rebalance_portfolio(
         data_dir,
         progress,
     )
+    for c in vetted:
+        c.thesis = (theses or {}).get(c.holding.ticker)
+    core = None
+    if settings.core and settings.core not in held:
+        (core,) = _vet_candidates([settings.core], fetcher, options, 1, data_dir, progress)
+        core.is_core = True
+    extra = [core] if core is not None else []
     exposure = review.exposure
     closes = dict(exposure.closes) if exposure else {}
     local = dict(exposure.local_closes) if exposure else {}
-    for c in vetted:
+    for c in [*vetted, *extra]:
         value_holding(c, review.base_currency, market.rate)
         ticker = c.holding.ticker
         own = market.closes(ticker)
@@ -606,7 +684,7 @@ def rebalance_portfolio(
             c.moves_with = _moves_with(converted, exposure.returns)
 
     proposal = propose_trades(
-        review.holdings, vetted, settings, cash, review.base_currency, account_cash
+        review.holdings, vetted, settings, cash, review.base_currency, account_cash, core
     )
     proposal.notes += [
         f"{t}: not bought as a new name (already held; its action is {held[t].action})"
@@ -614,7 +692,9 @@ def rebalance_portfolio(
         if t in held
     ]
     proposal.before = review.summary.get("exposure") or {}
-    after = _after_trades([*review.holdings, *vetted], proposal.shares_after, proposal.cash_left)
+    after = _after_trades(
+        [*review.holdings, *vetted, *extra], proposal.shares_after, proposal.cash_left
+    )
     benchmarks = exposure.benchmarks if exposure else market.benchmarks()
     proposal.after = _with_cash(
         measure_exposure(after, closes, benchmarks, local).summary,
