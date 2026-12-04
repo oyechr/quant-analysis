@@ -12,9 +12,10 @@ the rebalance proposals.
 - **Fixed weights** take their share first: targets set in the targets file,
   holdings to Exit (0), holdings under Review or without enough history
   (their current weight, until looked into). ERC shares what's left.
-- **Caps:** no position above `max_position` (or a ticker's own `max`), no
-  sector above `max_sector` (funds and unknown sectors are exempt). What a
-  cap removes is spread over the uncapped holdings pro rata.
+- **Caps:** no position above `max_position` (or a ticker's own `max`, or
+  its fixed `target` when that is higher), no sector above `max_sector`
+  (funds and unknown sectors are exempt). What a cap removes is spread over
+  the uncapped holdings pro rata.
 
 The targets file (`portfolio/targets.toml`, gitignored) is optional:
 
@@ -107,6 +108,15 @@ class TargetSettings:
     tickers: dict[str, TickerTarget] = field(default_factory=dict)
     costs: Costs = field(default_factory=Costs)
     source: str | None = None  # the file read, or None for the defaults
+
+    def position_cap(self, ticker: str) -> float:
+        """The ticker's own max; else max_position, raised to a fixed target above it."""
+        own = self.tickers.get(ticker)
+        if own and own.max is not None:
+            return own.max
+        if own and own.target is not None:
+            return max(self.limits.max_position, own.target)
+        return self.limits.max_position
 
 
 def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
@@ -276,10 +286,7 @@ def _apply_caps(
 ) -> list[str]:
     """Cap positions and sectors in place, spreading the excess over the uncapped free holdings."""
     limits = settings.limits
-
-    def position_cap(ticker: str) -> float:
-        own = settings.tickers.get(ticker)
-        return own.max if own and own.max is not None else limits.max_position
+    position_cap = settings.position_cap
 
     capped: set[str] = set()
     for _ in range(CAP_ROUNDS):

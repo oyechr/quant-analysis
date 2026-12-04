@@ -4,16 +4,13 @@ Goal: make `quant` a tool that improves real decisions about a private portfolio
 
 This file is the handoff between sessions and looks ahead: read "Next" first, and update the status table when something lands. What is already built, and why it is built that way, is in [DESIGN.md](DESIGN.md). How to work on the code is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Next (updated 2026-11-28)
+## Next (updated 2026-12-01)
 
-1. **Phase 10 live check, then commit.** If your Nordnet price class isn't Mini, set it in `[costs]` in `portfolio/targets.toml` first (see the README). Then:
-   - `quant rebalance`: a Cost column, "costs about ... NOK" in the summary line, and small foreign trades dropped with a note that names their cost.
-   - `quant review`: Add only where the weight is at most target / 1.5 and 2+ points under; others say "within the band around its target".
-   - `quant changes` on the next weekday: fewer band changes, none from a 1-2 point move across an edge; "Dig in" never names a fund.
-2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have.
-3. **Phase 15: tax-loss harvesting in AF.** The trading costs it needs are in; the Norwegian rules listed under it are checked first.
-4. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-5. **1 December 2026:** the first unattended monthly snapshot. Afterwards `quant snapshot --status` should show a December row of about 280 companies, and `data/_universes/oslo.json` should say how many of Yahoo's rows had a market cap.
+1. **Phase 16: a core fund, and a written reason for every new name.** Small, and it changes the next `rebalance` directly. Set off by the first restructure with the tool (1 December): its risk, cost and tax steps held up, and its new names rested on the score alone.
+2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have, and so how large the core fund should be.
+3. **Phase 15: tax in AF and ASK.** Loss harvesting, and which account each holding belongs in. The Norwegian rules listed under it are checked first.
+4. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
+5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
 6. **Decide (the user):** whether to add Stockholm, Copenhagen and Helsinki to the snapshots now (`"snapshot_universes": ["nordic"]`). A month not captured can't be fetched later, and Phase 13 is the only test left where a selection edge could show.
 
 Small open items are listed under "Open follow-ups" at the end.
@@ -25,13 +22,15 @@ Phase numbers are names, not the order; the order is in "Next".
 | Phase | Theme | Status |
 |-------|-------|--------|
 | 0-7, S1, R | Find, vet, review, track, price-only backtest, portfolio construction, daily habit, best-practice review | Done ([DESIGN.md](DESIGN.md)) |
-| S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); the first month is captured |
+| S2 | Snapshot archive: a monthly point-in-time record for Oslo | Done 2026-11-14 ([DESIGN.md](DESIGN.md)); December ran unattended (285 companies) |
 | 8 | Evidence: point-in-time fundamentals backtest on US data | Done 2026-11-15: nothing confirmed, nothing contradicted |
 | 9a | Say what the score is: descriptive bands, score-driven actions marked, broken theses in `review` | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
 | 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
-| 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band | Built 2026-11-28 ([DESIGN.md](DESIGN.md)); live check pending |
+| 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band; cash per account and new names sharing the leftover cash | Done 2026-12-01 ([DESIGN.md](DESIGN.md)) |
+| 16 | A core fund for leftover cash; a written reason before a new name | Outline |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
-| 15 | Tax-loss harvesting in AF | Outline; the costs it needs are built |
+| 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Outline; the costs it needs are built |
+| 17 | Exposure to oil, the krone and rates; stress tests | Outline |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
 | 13 | Nordic backtest on the snapshot archive | Not before late 2027 (needs 12+ months of snapshots) |
 | 12 | Insider cluster buys (SEC Form 4) | Parked until Phase 11 says stock picking earns its keep |
@@ -50,7 +49,9 @@ Rewritten 2026-11-15, when the Phase 8 results were in. This is the reasoning be
 - **Costs and behaviour.** Private investors lose mainly by trading too often (commission, and about 0.25% per currency exchange at Nordnet; check the current price list), selling winners and keeping losers, and acting on a score that moved by noise. Rules decided beforehand work against that: the decision journal, a buffer before a band flips, costs counted in every proposed trade.
 - **Knowing what you own.** `vet` puts dilution, debt, cash flow, dividend cover and peers in front of you before a purchase. That is due diligence, not a forecast. The red flags were not shown to predict worse returns in Phase 8, in a sample that is missing the companies that failed.
 - **An honest comparison with an index fund.** Nothing computes it today, and it decides how much of the portfolio stock picking should have.
-- **Fit and tax.** Whether a candidate adds risk the portfolio already has (Phase 14), and realising losses in AF for the deduction (Phase 15). Both are arithmetic on what is owned.
+- **A default home for cash.** When no candidate has a reason beyond its score, a cheap global index fund is the better buy (Phase 16), and adding names past 20-30 adds little diversification: on 1 December, five new names at 2-4% each moved the effective number of positions from 27 to 29.
+- **Fit and tax.** Whether a candidate adds risk the portfolio already has (Phase 14), realising losses in AF for the deduction, and holding each share in the account where it is taxed least (Phase 15). All arithmetic on what is owned.
+- **The macro bet.** Oil, the krone and rates move much of a Norway-heavy portfolio together, under sector labels that hide it (Phase 17).
 
 **Why a weak signal can't help a portfolio of this size.** As a rule of thumb, an active manager's risk-adjusted edge is about the signal's IC times the square root of the number of independent bets a year. Quant funds make a weak signal pay by applying it to thousands of stocks every month. About 40 holdings, changed a few times a year, would hide even a real IC of 0.02 under noise, before costs. A factor premium, if wanted, is cheaper to hold through a factor fund than to pick by hand.
 
@@ -114,6 +115,17 @@ Final run on 15 November 2026: `quant backtest sp500 --fundamentals --years 14 -
 
 **To close the phase:** the outcomes above recorded from the final run, and the table's consequences listed under Phase 9b.
 
+## Phase 16: A core fund, and a written reason for every new name
+
+Added 2026-12-01, after the first restructure with the tool. Its sales and trims rested on risk, cost and tax and held up; its five new names rested on the score alone, which Phase 8 found doesn't predict returns, and they moved the effective number of positions only from 27 to 29. The user chose to send leftover cash to a cheap global index fund in ASK instead.
+
+- **`[core]` in targets.toml:** `fund = "TICKER"`, a broad, low-cost global index fund domiciled in the EEA, so it can sit in ASK. After the Adds and any new names, `rebalance` buys the core fund with the cash left in ASK, within `min_trade`. Funds already have no sector limit; the fund gets its own `max` if wanted.
+- **AF cash left over:** `rebalance` can't move money between accounts, so it says how much AF cash is left and that moving it to ASK is a withdrawal and a deposit (no tax on cash). Buying the fund in AF is not proposed, since ASK defers the tax.
+- **A written reason before a new name:** a candidate is bought only when the user wrote a thesis for it: the watchlist's `thesis` or an open journal entry, not the text `screen --add-to-watchlist` fills in. Otherwise the note says "no written thesis" and the cash goes to the core fund. The score still orders the candidates that qualify.
+- **New-name slots per account:** `max_new` counts across accounts, so on 1 December the higher-scoring Oslo names took every slot and left the AF cash idle (worked around with an explicit `--candidates` list). With the core fund taking ASK leftovers, give each account with cash its own share of the slots.
+- **Small positions:** `review` lists holdings under `min_position` (targets.toml, default 1%) as "small: top up or consolidate". They add work to follow and almost nothing to risk or return. A sale needs a reason of its own, and an AF sale at a loss counts toward Phase 15.
+- **Done when:** offline tests show leftover ASK cash going to the core fund, a new name without a thesis skipped with the note, and small positions listed in `review`; and a live `rebalance` on the real portfolio reads sensibly.
+
 ## Phase 11: Measure yourself
 
 Whether the portfolio beats simply holding an index fund is the most direct evidence there is, and nothing computes it today (`journal lookback` judges single decisions). After Phase 8 it is also what decides how much stock picking the portfolio should hold.
@@ -124,9 +136,13 @@ Whether the portfolio beats simply holding an index fund is the most direct evid
 - **Reading it:** a year or two of returns can't tell skill from luck in either direction. Write down beforehand, with the user, what result over what period would move money from picks to the fund.
 - Needs from the user: a sample export, to see its columns.
 
-## Phase 15: Tax-loss harvesting in AF
+## Phase 15: Tax in AF and ASK
 
-Added 2026-11-28. A share sold at a loss in the AF account reduces tax by 37.84% of the loss (22% times the 1.72 factor for shares), against ordinary income in the same year. Buying back resets the cost price lower, so most of the gain is a deferral, not a gift: the deduction comes now, a larger taxable gain later. Robo-advisers do this routinely; nothing in `quant` does it today. `rebalance` already shows the signed AF tax on each sale.
+Added 2026-11-28 as loss harvesting; extended 2026-12-01 with account placement (below).
+
+### Loss harvesting in AF
+
+A share sold at a loss in the AF account reduces tax by 37.84% of the loss (22% times the 1.72 factor for shares), against ordinary income in the same year. Buying back resets the cost price lower, so most of the gain is a deferral, not a gift: the deduction comes now, a larger taxable gain later. Robo-advisers do this routinely; nothing in `quant` does it today. `rebalance` already shows the signed AF tax on each sale.
 
 - **Verify first, with the user and Skatteetaten's pages, before building:**
   - that Norway has no rule against selling and buying back straight away (no "wash sale" rule as in the US), and how the general anti-avoidance rule treats a same-day round trip;
@@ -137,6 +153,27 @@ Added 2026-11-28. A share sold at a loss in the AF account reduces tax by 37.84%
 - **Timing:** shown all year, flagged in `changes` from 1 November, when there is still time to act before year-end.
 - **Never** proposed for ASK (no tax on realisation there), and not where the net after costs and lost shielding is below a set share of the tax value.
 - **Done when** the verified rules are written into DESIGN.md with their sources, and a harvest on the fake AF account shows tax value, costs and net that add up.
+
+### Which account a holding belongs in
+
+A saving that comes back every year, unlike a pick. `rebalance` already keeps non-EEA shares out of ASK; the rest of the placement isn't looked at.
+
+- **Verify first** (Skatteetaten), as for harvesting:
+  - Norwegian dividends are taxed each year in AF and deferred inside ASK, so high-dividend Norwegian shares belong in ASK;
+  - foreign withholding tax on dividends can be credited against Norwegian tax in AF, and is lost in ASK (as understood); so foreign dividend payers held in ASK, EEA ones included, lose the withholding;
+  - how the shielding deduction (skjermingsfradrag) works in each account.
+- **In `review`:** holdings in the account where they are taxed more, each with the estimated yearly tax cost (dividend yield × value × the rate difference). Moving one is a sale in one account and a buy in the other, so the one-off cost of moving (commission, FX, and the tax on an AF gain) is shown beside the yearly saving, with the years to break even.
+- **In `rebalance`:** a buy that could go in either account goes where it is taxed least, instead of ASK first.
+- **Done when** the verified rules are in DESIGN.md with their sources, and the fake portfolio shows a dividend payer in the wrong account with a yearly cost and a break-even that add up.
+
+## Phase 17: Exposure to oil, the krone and rates; stress tests
+
+Added 2026-12-01. Yahoo's sectors hide the main macro bet of a Norway-heavy portfolio: shipping and offshore companies are "Industrials" but move with oil (on 1 December an offshore-vessel company came through a screen that excluded Energy), and the krone tends to strengthen with oil, which lowers foreign holdings in NOK. Volatility and the sector mix don't show how much of the portfolio is one bet.
+
+- **Macro betas:** each holding's and the portfolio's beta to Brent (`BZ=F`), to USD/NOK and EUR/NOK, and to a rates proxy, from two years of weekly NOK returns like the rest of `exposure` (check what Yahoo serves for Norwegian and US 10-year yields).
+- **In `review`:** a "Macro" line under the portfolio summary (beta to oil, to the krone, to rates) with the three largest contributors to each. **In `vet`'s portfolio fit:** the candidate's oil and krone beta, and what it does to the portfolio's.
+- **Stress tests:** fixed scenarios (oil -30%, NOK +10% against USD and EUR, world equities -20%, and these together) applied through the betas, shown as a NOK loss and the five largest contributors. Arithmetic, not a forecast; correlations rise in a crash, so read the result as a floor on the loss, not an estimate.
+- **Done when:** offline tests on synthetic series with known betas recover them, and a live `review` shows the macro line and the scenario table.
 
 ## Phase 9b: Apply the outcomes to the weights
 
@@ -166,6 +203,8 @@ Small items carried over from finished phases. None blocks a phase.
 - **DCF:** the latest FCF is the base, so cyclicals at a capex peak look expensive (normalise over the cycle, or start from analyst growth); a proper FCFF from EBIT; the DDM is shown even for low-payout firms.
 - **`review`:** a `--no-peers` option if the first run of a day is too slow; a journal entry straight from a `rebalance` trade.
 - **`screen`:** name the tickers the filters dropped, with the reason (now only in the saved JSON).
+- **Liquidity and spreads:** the cost model leaves out spreads, which on small Oslo shares can be larger than the commission. Show average daily turnover in NOK and an estimated spread (Yahoo's bid and ask, or a high-low estimate), and note a trade above a set share of a day's turnover.
+- **Dates before trading:** `rebalance` notes a trade in a company that reports or goes ex-dividend within the next week (`vet` already shows the next earnings date).
 - **Backtest speed:** 54 ms per ticker-month for the price scores, 80% in `TechnicalAnalyzer`. Compute the indicators once over each ticker's history, then score in a process pool. Stay in Python (decided 2026-10-25). The price-only backtest still uses the price index as benchmark; the fundamentals one uses `^SP500TR`.
 - **Fundamentals backtest coverage:** IQV counts as a member about five years before it joined (its old ticker Q has a new owner, so no rename can be read from the log); BRK-B and V have no share count in company facts, so no value measures; about 40% of companies report no gross profit.
 - **Fundamentals backtest, market cap check:** it compares today's figure with Yahoo's and applies the verdict to every month, so a company that merged this year (Kimberly-Clark, Waters) loses its value measures for all 14 years. Seven members had prices but no annual report in use for a year or more (SW, DD, FTI, AA, MAA, REG, ICE): mergers where the earlier filer is a different company, or filings under a co-registrant.

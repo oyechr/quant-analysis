@@ -296,7 +296,7 @@ Runs `review`, then turns its actions into trades, in this order:
 
 1. Sell Exits in full.
 2. Leave Review and Check holdings alone.
-3. Trim down to the target, and cut any position above the position limit.
+3. Trim down to the target, and cut any position above the position limit (a ticker's own `max` in `targets.toml`, or its fixed `target` when that is higher).
 4. If a sector is above its limit, sell its lowest-scoring stocks.
 5. Buy Add holdings up to their target, with `--cash` plus what the sales raised.
 6. Buy candidates (`--candidates watchlist`, or tickers) that `vet` calls Look deeper and that don't move with a holding: best score first, at most `max_new`. The cash left in an account is split evenly over the new names that can go there; when an even split would make each trade too small or too costly, fewer and larger names are bought.
@@ -624,7 +624,7 @@ min_trade = 2000       # base currency; smaller trades are dropped
 max_new = 3            # new names per rebalance
 
 [ticker."XYZ.DE"]      # e.g. a broad ETF
-target = 0.10          # a fixed target; or max = 0.05 for a cap of its own
+target = 0.10          # a fixed target, held even above max_position; or max = 0.05 for a cap of its own
 
 [costs]                # rebalance's estimates; the defaults are Nordnet Mini
 home_min = 29          # commission per trade, NOK, Nordic markets

@@ -254,9 +254,7 @@ def propose_trades(
         known += [] if name in known else [name]
         pools[name] = pools.get(name, 0.0) + amount
 
-    def cap(ticker: str) -> float:
-        own = settings.tickers.get(ticker)
-        return own.max if own and own.max is not None else limits.max_position
+    cap = settings.position_cap
 
     def sector_total(sector: str) -> float:
         return sum(a for t, a in amounts.items() if sectors.get(t) == sector)

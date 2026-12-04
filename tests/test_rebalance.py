@@ -188,6 +188,19 @@ class TestSteps:
         p = propose_trades([_r("BIG", value=5000.0), _r("A", value=5000.0)], [], settings)
         assert _trades(p)["BIG"].amount == 2000.0
 
+    def test_a_fixed_target_above_the_position_limit_is_its_cap(self):
+        # A core fund pinned above max_position is held, not cut to the limit
+        settings = TargetSettings(limits=Limits(**{**LOOSE, "max_position": 0.4}), costs=FREE)
+        settings.tickers["CORE"] = TickerTarget(target=0.5)
+        holdings = [
+            _r("CORE", value=5000.0, target=0.5),
+            _r("A", value=2500.0),
+            _r("B", value=2500.0),
+        ]
+        assert propose_trades(holdings, [], settings).trades == []
+        settings.tickers["CORE"] = TickerTarget(target=0.5, max=0.45)  # its own max still wins
+        assert _trades(propose_trades(holdings, [], settings))["CORE"].amount == 500.0
+
     def test_sector_limit_sells_the_lowest_score_first(self):
         holdings = [
             _r("E1", value=3000.0, sector="Energy", score=70.0),
