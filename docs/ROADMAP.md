@@ -4,11 +4,11 @@ Goal: make `quant` a tool that improves real decisions about a private portfolio
 
 This file is the handoff between sessions and looks ahead: read "Next" first, and update the status table when something lands. What is already built, and why it is built that way, is in [DESIGN.md](DESIGN.md). How to work on the code is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Next (updated 2026-12-04)
+## Next (updated 2026-12-17)
 
 1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name.
 2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have, and so how large the core fund should be.
-3. **Phase 15: tax in AF and ASK.** Loss harvesting, and which account each holding belongs in. The Norwegian rules listed under it are checked first.
+3. **Phase 15: tax in AF and ASK.** Loss harvesting is built (`quant harvest`, 17 December); left: which account each holding belongs in, and the `changes` flag from 1 November.
 4. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
 5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
 6. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
@@ -29,7 +29,7 @@ Phase numbers are names, not the order; the order is in "Next".
 | 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band; cash per account and new names sharing the leftover cash | Done 2026-12-01 ([DESIGN.md](DESIGN.md)) |
 | 16 | A core fund for leftover cash; a written reason before a new name | Built 2026-12-04 ([DESIGN.md](DESIGN.md)); live check pending |
 | 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
-| 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Outline; the costs it needs are built |
+| 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Harvesting built 2026-12-17 ([DESIGN.md](DESIGN.md), "Tax"); placement and the `changes` flag left |
 | 17 | Exposure to oil, the krone and rates; stress tests | Outline |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
 | 13 | Nordic backtest on the snapshot archive | Not before late 2027 (needs 12+ months of snapshots) |
@@ -138,29 +138,21 @@ Added 2026-11-28 as loss harvesting; extended 2026-12-01 with account placement 
 
 ### Loss harvesting in AF
 
-A share sold at a loss in the AF account reduces tax by 37.84% of the loss (22% times the 1.72 factor for shares), against ordinary income in the same year. Buying back resets the cost price lower, so most of the gain is a deferral, not a gift: the deduction comes now, a larger taxable gain later. Robo-advisers do this routinely; nothing in `quant` does it today. `rebalance` already shows the signed AF tax on each sale.
+Built 17 December 2026: `quant harvest`, a line in `review`, and Nordnet's NOK cost in the portfolio file; the rules, with their sources, and the design are in [DESIGN.md](DESIGN.md), "Tax". Left:
 
-- **Verify first, with the user and Skatteetaten's pages, before building:**
-  - that Norway has no rule against selling and buying back straight away (no "wash sale" rule as in the US), and how the general anti-avoidance rule treats a same-day round trip;
-  - what happens to an unused shielding deduction (skjermingsfradrag) on a sale at a loss. As far as I know it can't create or increase a loss, and it is lost on the sale, which is a cost to count;
-  - the year boundary: a loss counts in the calendar year of the sale.
-- **Command:** `quant rebalance --harvest` (or `review` lists candidates): AF positions with a loss of at least `min_harvest` (base currency, in targets.toml), each with the tax value, the trading costs from Phase 10, the shielding deduction lost, and the net.
-- **The trade:** sell and buy back the same holding, or a close substitute (`--substitute TICKER=OTHER`), so the portfolio's exposure doesn't change. A harvest keeps the target weight; it is not a sell decision.
-- **Timing:** shown all year, flagged in `changes` from 1 November, when there is still time to act before year-end.
-- **Never** proposed for ASK (no tax on realisation there), and not where the net after costs and lost shielding is below a set share of the tax value.
-- **Done when** the verified rules are written into DESIGN.md with their sources, and a harvest on the fake AF account shows tax value, costs and net that add up.
+- **`changes`:** flag a Harvest row from 1 November, when there is still time to act before year-end.
+- **A close substitute** (`--substitute TICKER=OTHER`), for buying something similar the same day instead of waiting out of the market.
+- **The shielding lost** on the shares sold, if purchase dates ever come in (Phase 11's transaction export has them).
 
 ### Which account a holding belongs in
 
 A saving that comes back every year, unlike a pick. `rebalance` already keeps non-EEA shares out of ASK; the rest of the placement isn't looked at.
 
-- **Verify first** (Skatteetaten), as for harvesting:
-  - Norwegian dividends are taxed each year in AF and deferred inside ASK, so high-dividend Norwegian shares belong in ASK;
-  - foreign withholding tax on dividends can be credited against Norwegian tax in AF, and is lost in ASK (as understood); so foreign dividend payers held in ASK, EEA ones included, lose the withholding;
-  - how the shielding deduction (skjermingsfradrag) works in each account.
+- **Checked 17 December** (Skatte-ABC A-10, in DESIGN.md "Tax"): dividends inside ASK are tax-free until withdrawn, and the credit for foreign withholding tax *can apply at a taxable withdrawal*, so it is deferred rather than simply lost, as assumed before. Shielding in ASK is per account, on the lowest deposit balance of the year.
+- **Still to verify:** how the withholding credit works out in practice at a withdrawal (the credit is limited to the Norwegian tax on the same income, and the years differ), and the treaty rates for the countries of the dividend payers held.
 - **In `review`:** holdings in the account where they are taxed more, each with the estimated yearly tax cost (dividend yield × value × the rate difference). Moving one is a sale in one account and a buy in the other, so the one-off cost of moving (commission, FX, and the tax on an AF gain) is shown beside the yearly saving, with the years to break even.
 - **In `rebalance`:** a buy that could go in either account goes where it is taxed least, instead of ASK first.
-- **Done when** the verified rules are in DESIGN.md with their sources, and the fake portfolio shows a dividend payer in the wrong account with a yearly cost and a break-even that add up.
+- **Done when** the fake portfolio shows a dividend payer in the wrong account with a yearly cost and a break-even that add up.
 
 ## Phase 17: Exposure to oil, the krone and rates; stress tests
 
@@ -197,6 +189,7 @@ Small items carried over from finished phases. None blocks a phase.
 - **Pre-commit:** the slim local config is committed; the user runs `pre-commit` once themselves after updating the antivirus (it caused a crash once).
 - **Peer table:** FCF yield shows N/A for a target whose statements are in another currency than its price (take it from the converted statements' `fcf_metrics`).
 - **DCF:** the latest FCF is the base, so cyclicals at a capex peak look expensive (normalise over the cycle, or start from analyst growth); a proper FCFF from EBIT; the DDM is shown even for low-payout firms.
+- **Concentration with a core fund:** "Effective positions" and "Top 5" count the core fund as one position, so a larger fund reads as less diversified (22 to 11 effective positions on 17 December, with the fund at a quarter of the portfolio). Show them for the stocks alone beside the total, or count the fund as many small positions.
 - **`review`:** a `--no-peers` option if the first run of a day is too slow; a journal entry straight from a `rebalance` trade.
 - **`screen`:** name the tickers the filters dropped, with the reason (now only in the saved JSON).
 - **Liquidity and spreads:** the cost model leaves out spreads, which on small Oslo shares can be larger than the commission. Show average daily turnover in NOK and an estimated spread (Yahoo's bid and ask, or a high-low estimate), and note a trade above a set share of a day's turnover.

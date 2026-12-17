@@ -11,7 +11,6 @@ import pytest
 from src.data_fetcher import DataFetcher
 from src.pipeline import AnalysisOptions, analyze_ticker
 from src.portfolio import Holding, HoldingReview, Limits, TargetSettings, propose_trades
-from src.portfolio.rebalance import is_home_market
 from src.portfolio.render import render_proposal_text
 from src.portfolio.review import (
     ADD,
@@ -23,7 +22,7 @@ from src.portfolio.review import (
     is_overweight,
     is_underweight,
 )
-from src.portfolio.targets import Costs, load_targets
+from src.portfolio.targets import Costs, is_home_market, load_targets
 from src.scoring import ScoringConfig
 from src.scoring.bands import BANDS
 from src.tracking.changes import build_sections

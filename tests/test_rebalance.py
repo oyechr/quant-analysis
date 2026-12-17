@@ -422,6 +422,20 @@ def test_load_portfolio_keeps_each_account(tmp_path):
     ]
 
 
+def test_load_portfolio_reads_the_nok_cost_per_account(tmp_path):
+    path = tmp_path / "portfolio.csv"
+    pd.DataFrame(
+        [
+            ["TST", "Test Corp", "AF", 10, 8.0, "USD", 85.0],
+            ["TST", "Test Corp", "AF", 30, 8.0, "USD", 75.0],
+            ["TST", "Test Corp", "ASK", 5, 8.0, "USD", None],
+        ],
+        columns=["ticker", "name", "account", "shares", "cost_basis", "currency", "cost_nok"],
+    ).to_csv(path, index=False)
+    (holding,), _ = load_portfolio(path)
+    assert [(p.account, p.cost_nok) for p in holding.positions] == [("AF", 77.5), ("ASK", None)]
+
+
 # ==================== End to end (fake market) ====================
 
 

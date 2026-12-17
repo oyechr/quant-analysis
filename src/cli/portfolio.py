@@ -1,5 +1,6 @@
-"""Your holdings: import-portfolio, review, rebalance."""
+"""Your holdings: import-portfolio, review, rebalance, harvest."""
 
+from datetime import date
 from pathlib import Path
 
 import click
@@ -283,6 +284,87 @@ def rebalance(
     click.echo(to_json(data) if as_json else render_proposal_text(data))
     if save:
         _save(Path(portfolio_file).parent, "rebalance", data, render_proposal_markdown(data))
+
+
+@click.command()
+@click.argument(
+    "portfolio_file",
+    default=PORTFOLIO,
+    type=click.Path(exists=True, dir_okay=False),
+)
+@TARGETS_OPTION
+@click.option(
+    "--min-loss",
+    type=NON_NEGATIVE_FLOAT,
+    default=None,
+    help="Smallest AF loss to list, in --base (default: min_harvest in --targets, 500).",
+)
+@workers_option()
+@click.option("--base", default="NOK", show_default=True, help="Currency to value holdings in.")
+@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
+@click.option(
+    "--save",
+    is_flag=True,
+    help="Also write harvest.json and harvest.md next to the portfolio file.",
+)
+@click.pass_context
+def harvest(ctx, portfolio_file, targets_file, min_loss, workers, base, as_json, save):
+    """Tax-loss harvesting in AF: which losses are worth realising this year.
+
+    Lists every position in an AF account with a loss of at least --min-loss:
+    the tax value of selling it (37.84% of the loss, deducted from ordinary
+    income), the cost of selling and of buying it back after a few trading
+    days (from [costs] in --targets), and the net. ASK is never listed: a
+    loss there isn't deductible until the account is closed.
+
+    \b
+      Harvest       the net keeps at least half the tax value
+      Marginal      the net is above zero, but less than half
+      Not worth it  the costs take the whole tax value
+
+    Only prices the AF holdings (no vetting), so it is quick. The rules and
+    their sources are in docs/DESIGN.md ("Tax").
+
+    \b
+    Examples:
+      quant harvest
+      quant harvest --min-loss 1000 --save
+    """
+    from ..portfolio import load_portfolio, load_targets
+    from ..portfolio.render import render_harvest_markdown, render_harvest_text
+    from ..portfolio.review import price_holdings
+    from ..portfolio.tax import TAXABLE_ACCOUNTS, find_harvests
+
+    try:
+        holdings, _ = load_portfolio(Path(portfolio_file))
+        targets = load_targets(Path(targets_file))
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    taxable = [
+        h for h in holdings if any(p.account.upper() in TAXABLE_ACCOUNTS for p in h.positions)
+    ]
+    if not as_json:
+        echo_status(f"  Pricing {len(taxable)} AF holding(s)...")
+    priced = price_holdings(
+        taxable,
+        DataFetcher(cache_dir=ctx.obj["output_dir"]),
+        base_currency=base.upper(),
+        use_cache=ctx.obj["use_cache"],
+        workers=workers,
+    )
+    floor = targets.limits.min_harvest if min_loss is None else min_loss
+    today = date.today()
+    data = {
+        "base_currency": base.upper(),
+        "min_loss": floor,
+        "year": today.year,
+        "days_left": (date(today.year, 12, 31) - today).days,
+        "harvests": [h.to_dict() for h in find_harvests(priced, targets.costs, base, floor)],
+        "unpriced": [r.holding.ticker for r in priced if r.value is None],
+    }
+    click.echo(to_json(data) if as_json else render_harvest_text(data))
+    if save:
+        _save(Path(portfolio_file).parent, "harvest", data, render_harvest_markdown(data))
 
 
 def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, quiet):

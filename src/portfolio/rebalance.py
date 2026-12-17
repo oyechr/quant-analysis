@@ -37,9 +37,10 @@ commission at Nordnet (`fund_min`, `fund_rate`).
 
 Accounts: sales come from ASK (and IPS) first, where gains are tax-free. A
 sale in AF shows the estimated tax at `AF_TAX_RATE` (negative for a loss,
-which is deductible against gains at the same rate), ignoring the
-shielding deduction (skjermingsfradrag) and with the cost converted at
-today's FX rate. ASK only takes shares in companies in the EEA, judged from
+which is deductible from ordinary income at the same rate), ignoring the
+shielding deduction (skjermingsfradrag), from Nordnet's NOK cost when the
+portfolio file has it, else the cost converted at today's FX rate (see
+tax.af_gain). ASK only takes shares in companies in the EEA, judged from
 the company's country (Yahoo gives the headquarters, close to but not always
 the domicile).
 
@@ -61,7 +62,6 @@ import pandas as pd
 from ..data_fetcher import DataFetcher
 from ..pipeline import AnalysisOptions
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
-from ..utils.fx import major_currency
 from ..vetting.vet import LOOK_DEEPER, vet_ticker
 from .exposure import closest_holding, measure_exposure
 from .review import (
@@ -70,8 +70,6 @@ from .review import (
     EXIT,
     REDUNDANT_CORRELATION,
     REVIEW,
-    TAX_FREE_ACCOUNTS,
-    TAXABLE_ACCOUNTS,
     TRIM,
     AccountPosition,
     Holding,
@@ -86,10 +84,10 @@ from .review import (
     value_holding,
 )
 from .targets import EXEMPT_SECTORS, TargetSettings
+from .tax import AF_TAX_RATE, TAX_FREE_ACCOUNTS, TAXABLE_ACCOUNTS, af_gain, trade_cost
 
 logger = logging.getLogger(__name__)
 
-AF_TAX_RATE = 0.3784  # 22% on gains, grossed up by 1.72 (2025-2026)
 SELL, BUY = "Sell", "Buy"
 CASH = "Cash"  # the line for uninvested cash in the after-trade mix
 FUND_UNITS = 10_000  # mutual fund units are bought to 4 decimals
@@ -271,13 +269,7 @@ def propose_trades(
         return sum(a for t, a in amounts.items() if sectors.get(t) == sector)
 
     def cost_of(r: HoldingReview, amount: float) -> float:
-        return costs.of(
-            amount,
-            home_market=is_home_market(r.holding.ticker),
-            other_currency=major_currency(r.listing_currency or base_currency)[0]
-            != base_currency.upper(),
-            mutual_fund=r.mutual_fund,
-        )
+        return trade_cost(costs, r, amount, base_currency)
 
     def too_costly(ticker: str, reason: str, cost: float, value: float) -> bool:
         if value > 0 and cost <= costs.max_share * value:
@@ -299,14 +291,16 @@ def propose_trades(
                 proposal.notes.append(f"{ticker}: {reason}, but the sale is under the minimum")
             return 0.0
         # Priced on a copy of the accounts first: a split sale pays twice
-        pieces = _sell_by_account(r, n, reason, [replace(p) for p in accounts[ticker]])
+        pieces = _sell_by_account(
+            r, n, reason, [replace(p) for p in accounts[ticker]], base_currency
+        )
         cost = sum(cost_of(r, t.amount) for t in pieces)
         if not everything and too_costly(ticker, reason, cost, value):
             return 0.0
         shares[ticker] -= n
         amounts[ticker] -= value
         proposal.proceeds += value
-        for trade in _sell_by_account(r, n, reason, accounts[ticker]):
+        for trade in _sell_by_account(r, n, reason, accounts[ticker], base_currency):
             trade.cost = cost_of(r, trade.amount)
             trade.from_score = everything and r.action == EXIT
             proposal.trades.append(trade)
@@ -575,7 +569,7 @@ def _not_a_buy(c: HoldingReview, held: bool) -> str | None:
 
 
 def _sell_by_account(
-    r: HoldingReview, n: float, reason: str, left: list[AccountPosition]
+    r: HoldingReview, n: float, reason: str, left: list[AccountPosition], base_currency: str
 ) -> list[Trade]:
     """
     Split a sale over the accounts, tax-free ones first, with the tax on AF
@@ -595,24 +589,14 @@ def _sell_by_account(
         remaining -= part
         position.shares -= part
         tax = None
-        cost = position.cost_basis or h.cost_basis
-        if position.account.upper() in TAXABLE_ACCOUNTS and cost and r.cost_price:
-            # Cost in the base currency, converted at today's rate. A loss is
-            # deductible at the same rate, so its "tax" is negative.
-            gain = part * (price - cost * price / r.cost_price)
-            tax = gain * AF_TAX_RATE
+        if position.account.upper() in TAXABLE_ACCOUNTS:
+            # A loss is deductible at the same rate, so its "tax" is negative
+            gain = af_gain(r, part, position, base_currency)
+            tax = None if gain is None else gain * AF_TAX_RATE
         trades.append(
             Trade(h.ticker, h.name, SELL, part, part * price, position.account, reason, tax)
         )
     return trades
-
-
-# Nordnet's Nordic markets, where the home commission applies
-HOME_SUFFIXES = (".OL", ".ST", ".CO", ".HE")
-
-
-def is_home_market(ticker: str) -> bool:
-    return ticker.upper().endswith(HOME_SUFFIXES)
 
 
 def buy_account(r: HoldingReview) -> str:

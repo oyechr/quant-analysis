@@ -242,3 +242,11 @@ def test_mutual_funds_pay_no_commission_by_default():
     # The exchange still applies to a fund quoted in another currency
     assert costs.of(10_000.0, home_market=False, other_currency=True, mutual_fund=True) == 25.0
     assert costs.of(10_000.0, home_market=False, other_currency=False) == 49.0
+
+
+def test_the_targets_note_names_the_core_funds_own_cap():
+    from src.portfolio.render import _targets_note
+
+    notes = {"limits": {"max_position": 0.1, "max_sector": 0.35}, "core": "CORE"}
+    assert "CORE keeps its weight, with no position cap" in _targets_note(notes)
+    assert "CORE keeps its weight, bought up to 30%" in _targets_note({**notes, "core_max": 0.3})

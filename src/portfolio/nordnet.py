@@ -5,7 +5,12 @@ Reads Nordnet's holdings export (UTF-16, tab-separated, decimal commas,
 Norwegian headers) and combines one or more accounts into the portfolio file
 `quant` uses:
 
-    ticker,name,account,shares,cost_basis,currency
+    ticker,name,account,shares,cost_basis,currency,cost_nok
+
+`cost_basis` is Nordnet's average price per share (GAV) in the instrument's
+currency; `cost_nok` is the same cost in NOK at the exchange rates of the
+purchases (the value less the return in NOK), which is what the tax on a sale
+is computed from. Exports without the NOK columns leave it blank.
 
 The export has instrument names but no tickers or ISINs, so names are mapped
 to Yahoo tickers with a small CSV (`name,ticker`) kept next to the portfolio.
@@ -31,7 +36,7 @@ import pandas as pd
 
 from ..utils.files import atomic_write
 
-PORTFOLIO_COLUMNS = ["ticker", "name", "account", "shares", "cost_basis", "currency"]
+PORTFOLIO_COLUMNS = ["ticker", "name", "account", "shares", "cost_basis", "currency", "cost_nok"]
 
 # Nordnet export header -> portfolio column (only the columns we keep)
 _HEADERS = {
@@ -40,6 +45,8 @@ _HEADERS = {
     "valuta": "currency",
     "antall": "shares",
     "gav": "cost_basis",  # average purchase price per share, in the instrument currency
+    "verdi nok": "value_nok",  # market value in NOK
+    "avkast. nok": "return_nok",  # value less cost, in NOK at the purchase-date rates
 }
 _REQUIRED = ["name", "currency", "shares", "cost_basis"]
 
@@ -55,7 +62,7 @@ def account_from_filename(path: Path) -> str | None:
 def read_nordnet_holdings(path: Path, account: str | None = None) -> pd.DataFrame:
     """
     One Nordnet holdings export as a frame with name, account, shares,
-    cost_basis and currency.
+    cost_basis, currency and cost_nok.
 
     Args:
         path: The exported CSV
@@ -65,7 +72,8 @@ def read_nordnet_holdings(path: Path, account: str | None = None) -> pd.DataFram
     raw = path.read_bytes()
     encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
     frame = pd.read_csv(path, sep="\t", encoding=encoding, dtype=str)
-    frame.columns = [str(c).strip().lower() for c in frame.columns]
+    # Nordnet writes "Avkast. NOK" with a non-breaking space
+    frame.columns = [str(c).replace("\u00a0", " ").strip().lower() for c in frame.columns]
 
     present = {h: c for h, c in _HEADERS.items() if h in frame.columns}
     missing = [c for c in _REQUIRED if c not in present.values()]
@@ -75,8 +83,14 @@ def read_nordnet_holdings(path: Path, account: str | None = None) -> pd.DataFram
     out = frame[list(present)].rename(columns=present)
     out["name"] = out["name"].str.strip()
     out["currency"] = out["currency"].str.strip()
-    for column in ("shares", "cost_basis"):
-        out[column] = out[column].map(_nordnet_number)
+    for column in ("shares", "cost_basis", "value_nok", "return_nok"):
+        if column in out.columns:
+            out[column] = out[column].map(_nordnet_number)
+    if {"value_nok", "return_nok"} <= set(out.columns):
+        out["cost_nok"] = ((out["value_nok"] - out["return_nok"]) / out["shares"]).round(4)
+    else:
+        out["cost_nok"] = float("nan")
+    out = out.drop(columns=["value_nok", "return_nok"], errors="ignore")
     if account is None:
         account = account_from_filename(path) or path.stem
     out["account"] = account

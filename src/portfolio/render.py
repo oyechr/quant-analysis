@@ -16,6 +16,7 @@ from ..vetting.render import (
     sections_to_markdown,
     sections_to_text,
 )
+from .tax import HARVEST_NOTES, NOT_WORTH_IT
 
 REASON_WIDTH = 60
 TOP_PAIRS = 8
@@ -25,7 +26,8 @@ SCORE_ACTION_NOTE = "* From the score alone: a summary of quality, price and ris
 
 CAVEATS = [
     "Rule-based suggestions from free Yahoo data, not advice.",
-    "Taxes are ignored apart from the AF/ASK note; selling outside an ASK realizes gains.",
+    "Taxes are ignored apart from the AF/ASK note and the AF harvest line; selling outside "
+    "an ASK realizes gains.",
     "Risk, beta and correlations use two years of weekly returns in the base currency.",
     "Factor tilts describe the stocks held (weighted medians); they are not regression loadings.",
     "DCF limits from `quant vet` apply (cyclicals at a capex peak look expensive).",
@@ -153,6 +155,13 @@ def _portfolio_section(data: dict[str, Any]) -> Section:
         listed = ", ".join(f"{s['ticker']} {s['weight']:.1%}" for s in small)
         blocks.append(
             f"Small (under {summary.get('min_position', 0):.0%}): {listed}; top up or consolidate"
+        )
+    harvests = [h for h in summary.get("harvest") or [] if h.get("verdict") != NOT_WORTH_IT]
+    if harvests:
+        listed = ", ".join(f"{h['ticker']} {h['net']:,.0f}" for h in harvests)
+        blocks.append(
+            f"Tax-loss harvest in AF (net after costs, {data.get('base_currency')}): {listed}; "
+            "see quant harvest"
         )
 
     groups = [
@@ -284,7 +293,10 @@ def _targets_note(notes: dict[str, Any]) -> str:
     if notes.get("fixed"):
         text += "; fixed: " + ", ".join(notes["fixed"])
     if notes.get("core"):
-        text += f"; core fund {notes['core']} keeps its weight, with no position cap"
+        cap = notes.get("core_max")
+        text += f"; core fund {notes['core']} keeps its weight, " + (
+            f"bought up to {cap:.0%}" if cap is not None else "with no position cap"
+        )
     if notes.get("capped"):
         text += "; capped: " + ", ".join(notes["capped"])
     if notes.get("unallocated", 0) > 0.0005:
@@ -342,9 +354,9 @@ REBALANCE_CAVEATS = [
     "(Nordnet's Mini price class by default; set yours). Spreads aren't included; prices "
     "are the latest close.",
     "Risk numbers use two years of weekly returns in the base currency.",
-    "AF tax is 37.84% of the gain, and a loss deducts at the same rate (net against gains "
-    "in the same year); the cost is at today's FX rate, with no shielding deduction "
-    "(skjermingsfradrag).",
+    "AF tax is 37.84% of the gain, and a loss deducts at the same rate from ordinary income "
+    "in the year of the trade; the cost is Nordnet's NOK cost when imported (else at today's "
+    "FX rate), with no shielding deduction (skjermingsfradrag).",
     "ASK eligibility is judged from Yahoo's headquarters country, which isn't always the domicile.",
 ]
 
@@ -501,3 +513,75 @@ def _mix_changes(
 
 def _num(value: Any, decimals: int = 2) -> str:
     return f"{float(value):.{decimals}f}" if value is not None else ""
+
+
+# ==================== Harvest ====================
+
+
+def build_harvest_sections(data: dict[str, Any]) -> list[Section]:
+    ccy = data.get("base_currency") or ""
+    harvests = data.get("harvests") or []
+    blocks: list[Block] = []
+    worth = [h for h in harvests if h["verdict"] != NOT_WORTH_IT]
+    if harvests:
+        blocks.append(
+            f"{len(worth)} of {len(harvests)} AF loss(es) of at least "
+            f"{_money(data.get('min_loss'), ccy)} worth harvesting: tax value "
+            f"{_money(sum(h['tax_value'] for h in worth), ccy)}, net after selling and buying "
+            f"back {_money(sum(h['net'] for h in worth), ccy)}"
+        )
+        if data.get("days_left") is not None:
+            blocks.append(f"{data['days_left']} day(s) left in {data.get('year')}")
+        blocks += [
+            "",
+            Table(
+                [
+                    "Ticker",
+                    "Shares",
+                    f"Value ({ccy})",
+                    "Loss",
+                    "Tax value",
+                    "Cost x2",
+                    "Net",
+                    "Net, no buy-back",
+                    "Verdict",
+                ],
+                [
+                    [
+                        h["ticker"],
+                        f"{h['shares']:,.0f}"
+                        if float(h["shares"]).is_integer()
+                        else f"{h['shares']:,.4f}",
+                        f"{h['value']:,.0f}",
+                        f"{-h['loss']:,.0f}",
+                        f"{h['tax_value']:,.0f}",
+                        f"{h['sell_cost'] + h['buy_back_cost']:,.0f}",
+                        f"{h['net']:,.0f}",
+                        f"{h['net_without_buy_back']:,.0f}",
+                        h["verdict"],
+                    ]
+                    for h in harvests
+                ],
+                "lrrrrrrrl",
+            ),
+            "",
+            "Harvest: the net keeps at least half the tax value. Marginal: above zero but "
+            "less; the spread and the price risk while out may take the rest.",
+        ]
+    else:
+        blocks.append(f"No AF position has a loss of at least {_money(data.get('min_loss'), ccy)}.")
+    unpriced = data.get("unpriced") or []
+    if unpriced:
+        blocks.append("No price, left out: " + ", ".join(unpriced))
+    return [
+        Section("TAX-LOSS HARVEST (AF)", blocks),
+        Section("NOTES", [*HARVEST_NOTES, "Rule-based estimates, not tax advice."]),
+    ]
+
+
+def render_harvest_text(data: dict[str, Any]) -> str:
+    return sections_to_text(build_harvest_sections(data))
+
+
+def render_harvest_markdown(data: dict[str, Any]) -> str:
+    return sections_to_markdown(build_harvest_sections(data))

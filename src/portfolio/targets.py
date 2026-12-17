@@ -31,6 +31,7 @@ The targets file (`portfolio/targets.toml`, gitignored) is optional:
     min_trade = 2000       # base currency; smaller trades are dropped (rebalance)
     max_new = 3            # new names per proposal, shared over the accounts with cash
     min_position = 0.01    # review lists smaller holdings: top up or consolidate
+    min_harvest = 500      # base currency; AF losses this large are listed (quant harvest)
 
     [core]
     fund = "XYZ.DE"        # the core index fund, held in ASK
@@ -77,6 +78,7 @@ class Limits:
     min_trade: float = 2000.0
     max_new: int = 3
     min_position: float = 0.01
+    min_harvest: float = 500.0  # AF loss (base currency) worth a look for its tax value
 
 
 @dataclass
@@ -111,6 +113,14 @@ class Costs:
         else:
             minimum, rate = self.foreign_min, self.foreign_rate
         return max(minimum, rate * amount) + (self.fx_rate * amount if other_currency else 0.0)
+
+
+# Nordnet's Nordic markets, where the home commission applies
+HOME_SUFFIXES = (".OL", ".ST", ".CO", ".HE")
+
+
+def is_home_market(ticker: str) -> bool:
+    return ticker.upper().endswith(HOME_SUFFIXES)
 
 
 @dataclass
@@ -301,6 +311,7 @@ def target_weights(
         "free": len(free),
         "fixed": sorted(t for t in fixed if t not in exits),
         "core": settings.core if settings.core in weights else None,
+        "core_max": (settings.tickers.get(settings.core or "") or TickerTarget()).max,
         "capped": capped,
         "unallocated": max(0.0, 1.0 - sum(targets.values())),
         "limits": {

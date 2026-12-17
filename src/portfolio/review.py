@@ -68,6 +68,7 @@ from .exposure import (
 )
 from .nordnet import PORTFOLIO_COLUMNS
 from .targets import EXEMPT_SECTORS, Limits, TargetSettings, target_weights
+from .tax import TAX_FREE_ACCOUNTS, TAXABLE_ACCOUNTS, find_harvests
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +94,6 @@ TARGET_BAND_GAP = 0.02
 REDUNDANT_CORRELATION = 0.80
 
 _FUND_TYPES = ("ETF", "MUTUALFUND")
-TAXABLE_ACCOUNTS = ("AF",)
-TAX_FREE_ACCOUNTS = ("ASK", "IPS")
 ACCOUNT_TYPES = (*TAXABLE_ACCOUNTS, *TAX_FREE_ACCOUNTS)
 
 
@@ -103,6 +102,7 @@ class AccountPosition:
     account: str
     shares: float
     cost_basis: float | None  # average cost per share, in the holding's currency
+    cost_nok: float | None = None  # the same in NOK at the purchase-date rates (Nordnet)
 
 
 @dataclass
@@ -246,6 +246,7 @@ def load_portfolio(path: Path) -> tuple[list[Holding], list[str]]:
     frame["account"] = frame["account"].fillna("").astype(str)
     frame["shares"] = pd.to_numeric(frame["shares"], errors="coerce")
     frame["cost_basis"] = pd.to_numeric(frame["cost_basis"], errors="coerce")
+    frame["cost_nok"] = pd.to_numeric(frame["cost_nok"], errors="coerce")
 
     unmapped = sorted({n or "?" for n in frame.loc[frame["ticker"] == "", "name"]})
     holdings: list[Holding] = []
@@ -255,7 +256,12 @@ def load_portfolio(path: Path) -> tuple[list[Holding], list[str]]:
             continue
         currency = next((str(c) for c in rows["currency"] if isinstance(c, str) and c), "")
         positions = [
-            AccountPosition(str(account), float(group["shares"].sum()), _average_cost(group))
+            AccountPosition(
+                str(account),
+                float(group["shares"].sum()),
+                _average_cost(group),
+                _average_cost(group, "cost_nok"),
+            )
             for account, group in rows.groupby("account", sort=False)
         ]
         holdings.append(
@@ -272,12 +278,12 @@ def load_portfolio(path: Path) -> tuple[list[Holding], list[str]]:
     return holdings, unmapped
 
 
-def _average_cost(rows: pd.DataFrame) -> float | None:
-    """Share-weighted cost basis over the rows that have one."""
-    costed = rows.dropna(subset=["cost_basis"])
+def _average_cost(rows: pd.DataFrame, column: str = "cost_basis") -> float | None:
+    """Share-weighted cost over the rows that have one."""
+    costed = rows.dropna(subset=[column])
     if costed.empty or costed["shares"].sum() <= 0:
         return None
-    return float((costed["shares"] * costed["cost_basis"]).sum() / costed["shares"].sum())
+    return float((costed["shares"] * costed[column]).sum() / costed["shares"].sum())
 
 
 class MarketData:
@@ -413,10 +419,46 @@ def review_portfolio(
                 min_position=targets.limits.min_position,
             ),
             "targets": target_notes,
+            "harvest": [
+                h.to_dict()
+                for h in find_harvests(
+                    reviews.values(), targets.costs, base_currency, targets.limits.min_harvest
+                )
+            ],
         },
         exposure=exposure,
         history_rows=history,
     )
+
+
+def price_holdings(
+    holdings: list[Holding],
+    fetcher: DataFetcher,
+    base_currency: str = BASE_CURRENCY,
+    use_cache: bool = True,
+    workers: int = DEFAULT_WORKERS,
+) -> list[HoldingReview]:
+    """
+    Price and value holdings from Yahoo info alone, without vetting: for
+    commands that only need today's value and gain (`quant harvest`).
+    """
+    reviews = {h.ticker: HoldingReview(holding=h) for h in holdings}
+
+    def info(ticker: str) -> dict[str, Any]:
+        return fetcher.get_ticker_info(ticker, use_cache=use_cache)
+
+    for ticker, found, error in run_concurrently(info, list(reviews), workers=workers):
+        review = reviews[ticker]
+        if error is not None or found is None:
+            review.error = str(error or "no info")
+            continue
+        apply_info(review, found)
+        if review.price is None:
+            review.price = fetcher.latest_close(ticker, use_cache=use_cache)
+    market = MarketData(fetcher, base_currency, use_cache)
+    for review in reviews.values():
+        value_holding(review, base_currency, market.rate)
+    return list(reviews.values())
 
 
 def apply_vet(review: HoldingReview, data: dict[str, Any], info: dict[str, Any]) -> None:

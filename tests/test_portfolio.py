@@ -215,3 +215,20 @@ def test_cli_import_verify(exports, tmp_path, monkeypatch):
     lines = {line.split()[0]: line for line in result.output.splitlines() if ".OL" in line}
     assert "Example Energy ASA" in lines["EXE.OL"] and "<- check" not in lines["EXE.OL"]
     assert "NOK/USD" in lines["SMB.OL"] and "<- check" in lines["SMB.OL"]
+
+
+def test_nok_cost_from_the_2026_export_with_its_non_breaking_space(tmp_path):
+    # "Avkast.\u00a0NOK" as Nordnet writes it: the cost in NOK is the value less the return
+    header = "Handel\tValuta\tAntall\tGAV\tVerdi NOK\tAvkast.\tAvkast.\u00a0NOK"
+    row = "Test Corp\tUSD\t10\t50,25\t4 500,5\t-18,2\t-1 000,5"
+    path = tmp_path / "Beholdningstabell eksport, kontono. 33330000, 2026-12-16.csv"
+    path.write_text(f"{header}\n{row}\n", encoding="utf-16")
+    holdings = read_nordnet_holdings(path, account="AF")
+    assert holdings.loc[0, "cost_nok"] == pytest.approx((4500.5 + 1000.5) / 10, abs=1e-4)
+    assert holdings.loc[0, "cost_basis"] == pytest.approx(50.25)
+
+
+def test_an_export_without_nok_columns_leaves_the_nok_cost_blank(tmp_path):
+    path = tmp_path / "aksjelister_konto-44440000_1.1.2026.csv"
+    path.write_text("Navn\tValuta\tAntall\tGAV\nTest Corp\tUSD\t10\t50,25\n", encoding="utf-16")
+    assert pd.isna(read_nordnet_holdings(path).loc[0, "cost_nok"])

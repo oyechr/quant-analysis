@@ -45,6 +45,7 @@ quant review                         # your holdings: Review / Trim / Exit / Add
 | Score or compare a few tickers | `quant score T1 T2`, `quant compare T1 T2` |
 | What to do with the stocks you own | `quant review` |
 | Turn the review into trades | `quant rebalance --cash N --candidates watchlist` |
+| Losses in AF worth realising for tax | `quant harvest` |
 | Follow names, and see what moved | `quant watchlist add T`, `quant changes` |
 | Record why you bought, and check it later | `quant journal add T --thesis "..."`, `quant journal ls` |
 | How much to trust the signals | `quant backtest sp100` |
@@ -90,7 +91,7 @@ Global options go **before** the command: `quant --period 2y report AAPL`.
 | `--watchlist` | `watchlist.toml` | Watchlist file, for every command that reads or adds to it |
 | `-v` / `-q` | | Debug logging / errors only (the default shows warnings) |
 
-The result goes to stdout and progress to stderr, so `quant compare AAPL MSFT --json > out.json` gives clean JSON (`vet`, `review`, `rebalance`, `changes`, `journal ls/lookback` and `backtest` take `--json` too). A command that scores nothing (an unknown symbol, every ticker failing, no 13F filings fetched) exits with code 1, and a bad option with code 2.
+The result goes to stdout and progress to stderr, so `quant compare AAPL MSFT --json > out.json` gives clean JSON (`vet`, `review`, `rebalance`, `harvest`, `changes`, `journal ls/lookback` and `backtest` take `--json` too). A command that scores nothing (an unknown symbol, every ticker failing, no 13F filings fetched) exits with code 1, and a bad option with code 2.
 
 Most commands take `--config default|value|growth|income` (the scoring preset) and `--workers N` (tickers fetched in parallel; keep it modest, since Yahoo rate-limits).
 
@@ -258,6 +259,7 @@ quant import-portfolio "~/Downloads/Beholdningstabell eksport*.csv" --verify   #
 - **Exports:** both formats are read, `Beholdningstabell eksport, kontono. N, date.csv` and the older `aksjelister_konto-N_date.csv`. Quote the pattern, since the names have spaces.
 - **Tickers:** the exports have names but no tickers, so `portfolio/tickers.csv` (`name,ticker`) maps them to Yahoo tickers. Unmapped names are listed so you can add them and rerun.
 - **Accounts:** label them ASK or AF with `--label`, so `review` and `rebalance` can handle tax. `review` and `rebalance` warn about an account left unlabeled.
+- **Cost in NOK:** besides Nordnet's average price (GAV) in the listing currency, the import keeps the cost in NOK at the exchange rates of your purchases (`cost_nok`: the value less the return in NOK). That is what the tax on a sale is computed from, so `rebalance` and `harvest` use it; a portfolio file without it falls back to today's rate.
 - **Updating:** rerun the import whenever your holdings change.
 
 #### `quant review`
@@ -317,10 +319,24 @@ quant rebalance --candidates "AAPL,MSFT" --save       # writes portfolio/rebalan
   - the trades that weren't made, and why.
 - **Accounts:**
   - Sales come from ASK first, where gains are tax-free.
-  - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible against gains at the same rate.
+  - A sale in AF shows the estimated tax at 37.84% of the gain. A loss shows as negative, because it's deductible from ordinary income at the same rate.
   - Cash stays in its account: what a sale raises in ASK can only buy in ASK, and ASK only takes shares in EEA companies, so a US name is bought with AF cash. An EEA buy goes to ASK when it has the cash, otherwise AF. `--cash 50000` is new money and can top up either account; `--cash ASK=8000` is cash already in an account (repeatable).
 - **Costs:** each trade shows its estimated commission and currency exchange, the summary line their total, and they come out of the cash. The defaults are Nordnet's Mini price class as published in 2026: 29 kr or 0.15% of the trade on Nordic markets (Oslo, Stockholm, Copenhagen, Helsinki), 49 kr or 0.2% elsewhere, and about 0.25% to exchange currency when a listing isn't in NOK. Set your own class in `[costs]` in `targets.toml` (below). Mutual funds (not ETFs) trade without commission at Nordnet (`fund_min`, `fund_rate`). A sale split over ASK and AF is two trades and pays two commissions.
 - **Not included:** spreads.
+
+#### `quant harvest`
+
+Lists the positions in AF with a loss worth realising for tax this year: selling one deducts 37.84% of the loss from your ordinary income (salary included). Each row shows the loss, its tax value, the cost of selling and of buying back after a few trading days (from `[costs]`), and the net. It only prices the AF holdings, without vetting, so it is quick.
+
+```bash
+quant harvest                        # losses of at least min_harvest (500 NOK)
+quant harvest --min-loss 1000 --save # writes portfolio/harvest.json + .md
+```
+
+- **Verdicts:** Harvest when the net keeps at least half the tax value; Marginal when it is above zero but less (the spread and the price risk while out may take the rest); Not worth it when the costs take it all.
+- **The rules** (Skatteetaten, checked December 2026; sources in [docs/DESIGN.md](docs/DESIGN.md), "Tax"): the loss counts in the year of the trade date; buy back after a few trading days, not the same day, so the sale carries a real price risk; bought back by 31 December, the new shares still get the year's shielding deduction. ASK is never listed: a loss there isn't deductible until the account is closed.
+- **Mostly a deferral:** the buy-back has a lower cost price, so a later sale is taxed on a larger gain.
+- `review` shows the same candidates in one line, all year.
 
 ### Track
 
@@ -580,7 +596,7 @@ Many companies report in one currency and trade in another; most Oslo energy nam
 | `portfolio/portfolio.csv`, `tickers.csv` | Your holdings and the name-to-ticker map (`quant import-portfolio`) | No |
 | `portfolio/targets.toml` | Limits and per-ticker targets for `review` and `rebalance` (optional) | No |
 | `portfolio/journal.toml` | Your decisions and theses (`quant journal`) | No |
-| `portfolio/review.*`, `rebalance.*` | Saved with `--save` | No |
+| `portfolio/review.*`, `rebalance.*`, `harvest.*` | Saved with `--save` | No |
 | `data/` | The cache, reports, score history, screens and backtests | No |
 | `data/_snapshots/` (or `snapshot_dir`) | The monthly snapshot archive (`quant snapshot`). Can't be refetched: back it up | No |
 
@@ -625,6 +641,7 @@ cash_reserve = 0       # base currency, kept out of buys
 min_trade = 2000       # base currency; smaller trades are dropped
 max_new = 3            # new names per rebalance, shared over the accounts with cash
 min_position = 0.01    # review lists smaller holdings
+min_harvest = 500      # AF losses this large are listed by harvest (base currency)
 
 [core]                 # a broad, cheap index fund that takes the cash left in ASK
 fund = "XYZ.DE"        # keeps its weight, with no position cap unless [ticker] gives it a max
