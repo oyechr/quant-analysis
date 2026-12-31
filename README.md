@@ -46,6 +46,7 @@ quant review                         # your holdings: Review / Trim / Exit / Add
 | What to do with the stocks you own | `quant review` |
 | Turn the review into trades | `quant rebalance --cash N --candidates watchlist` |
 | Losses in AF worth realising for tax | `quant harvest` |
+| Your return against an index fund | `quant performance EXPORT --label N=ASK` |
 | Follow names, and see what moved | `quant watchlist add T`, `quant changes` |
 | Record why you bought, and check it later | `quant journal add T --thesis "..."`, `quant journal ls` |
 | How much to trust the signals | `quant backtest sp100` |
@@ -91,7 +92,7 @@ Global options go **before** the command: `quant --period 2y report AAPL`.
 | `--watchlist` | `watchlist.toml` | Watchlist file, for every command that reads or adds to it |
 | `-v` / `-q` | | Debug logging / errors only (the default shows warnings) |
 
-The result goes to stdout and progress to stderr, so `quant compare AAPL MSFT --json > out.json` gives clean JSON (`vet`, `review`, `rebalance`, `harvest`, `changes`, `journal ls/lookback` and `backtest` take `--json` too). A command that scores nothing (an unknown symbol, every ticker failing, no 13F filings fetched) exits with code 1, and a bad option with code 2.
+The result goes to stdout and progress to stderr, so `quant compare AAPL MSFT --json > out.json` gives clean JSON (`vet`, `review`, `rebalance`, `harvest`, `performance`, `changes`, `journal ls/lookback` and `backtest` take `--json` too). A command that scores nothing (an unknown symbol, every ticker failing, no 13F filings fetched) exits with code 1, and a bad option with code 2.
 
 Most commands take `--config default|value|growth|income` (the scoring preset) and `--workers N` (tickers fetched in parallel; keep it modest, since Yahoo rate-limits).
 
@@ -337,6 +338,21 @@ quant harvest --min-loss 1000 --save # writes portfolio/harvest.json + .md
 - **The rules** (Skatteetaten, checked December 2026; sources in [docs/DESIGN.md](docs/DESIGN.md), "Tax"): the loss counts in the year of the trade date; buy back after a few trading days, not the same day, so the sale carries a real price risk; bought back by 31 December, the new shares still get the year's shielding deduction. ASK is never listed: a loss there isn't deductible until the account is closed.
 - **Mostly a deferral:** the buy-back has a lower cost price, so a later sale is taxed on a larger gain.
 - `review` shows the same candidates in one line, all year.
+
+#### `quant performance`
+
+What your accounts returned, against the same money put into an index fund. In Nordnet's web app, open Transaksjoner og notaer, choose every account and the whole period, and export; then:
+
+```bash
+quant performance ~/Downloads/transactions-and-notes-export.csv --label 12345678=ASK --label 87654321=AF --save
+```
+
+- **Rows:** each account, the total, and the picks without the core fund (buying the fund counts as money leaving the picks).
+- **Return** is time-weighted: what the investments did, whatever the timing of your deposits. **MWR** is money-weighted: what your kroner earned, timing included. Per year only from a year.
+- **The same money in a benchmark:** each deposit buys the core fund (`[core]` in targets.toml), world equities (ACWI in NOK) or Oslo (OSEBX) on its day, each withdrawal sells it; the value it would have today stands beside yours.
+- **ISINs:** instruments are matched by ISIN in `portfolio/isins.csv` (`isin,ticker`), sold ones included. Unmatched ones are listed; until then they are valued at zero and the report says INCOMPLETE. Yahoo's search finds most by ISIN (`https://query2.finance.yahoo.com/v1/finance/search?q=<ISIN>`).
+- **No usable Yahoo history** (delisted, or prices more than 25% off your own trades): the holding is priced from your trades instead, and the notes say which.
+- **Reading it:** a year or two of returns can't tell skill from luck either way.
 
 ### Track
 
@@ -594,9 +610,10 @@ Many companies report in one currency and trade in another; most Oslo energy nam
 | `config.json` | Settings and API keys (below) | No |
 | `watchlist.toml` | The watchlist (`quant watchlist`) | No |
 | `portfolio/portfolio.csv`, `tickers.csv` | Your holdings and the name-to-ticker map (`quant import-portfolio`) | No |
+| `portfolio/isins.csv` | ISIN-to-ticker map for the transaction export (`quant performance`) | No |
 | `portfolio/targets.toml` | Limits and per-ticker targets for `review` and `rebalance` (optional) | No |
 | `portfolio/journal.toml` | Your decisions and theses (`quant journal`) | No |
-| `portfolio/review.*`, `rebalance.*`, `harvest.*` | Saved with `--save` | No |
+| `portfolio/review.*`, `rebalance.*`, `harvest.*`, `performance.*` | Saved with `--save` | No |
 | `data/` | The cache, reports, score history, screens and backtests | No |
 | `data/_snapshots/` (or `snapshot_dir`) | The monthly snapshot archive (`quant snapshot`). Can't be refetched: back it up | No |
 

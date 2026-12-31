@@ -102,6 +102,29 @@ Each note is the current state, not the story of how it got there. The phase-by-
 
 **Harvesting** (`find_harvests`, `quant harvest`): every AF position with a loss of at least `min_harvest` (targets.toml, 500 NOK), with the tax value, the cost of selling and of buying back (`trade_cost`, the same as `rebalance`), and the net. Harvest when the net keeps half the tax value or more (`GOOD_NET_SHARE`), Marginal above zero, Not worth it below. `review` lists Harvest and Marginal rows in one line (`summary["harvest"]`). `quant harvest` prices only the AF holdings from Yahoo info (`review.price_holdings`), without vetting. Not counted: spreads, and the unused shielding lost on the shares sold (the file has no purchase dates).
 
+## Performance
+
+`portfolio/performance.py` and `quant performance` (Phase 11). The input is a ledger of `Transaction`s in NOK: day, account, kind (deposit, withdrawal, buy, sell, dividend, fee, tax, interest), the change in cash and the change in shares. Business days from the first transaction; a weekend transaction counts on the next weekday.
+
+- **Value:** each day's shares at the last known close in NOK, plus cash. A ticker held without a price is valued at zero and named (`missing_prices`).
+- **TWR:** daily returns `V_t / (V_t-1 + F_t) - 1`, with deposits and withdrawals (`F_t`) at the start of the day, chained. Yearly only from a year (`annualised`).
+- **MWR:** XIRR by bisection on the flows and the end value (no SciPy).
+- **Shadow fund:** each deposit buys the benchmark at that day's close and each withdrawal sells it, so the end values compare directly; its TWR is the benchmark's return over the same days. A benchmark without a price at the first flow is refused.
+- **Accounts and total:** `measure_accounts` measures each account, then all together; a transfer between your own accounts nets out in the total when both legs share a day.
+- **Picks without the core fund** (`without`): buying the fund becomes a withdrawal from the picks and selling it a deposit, so the picks are measured with the same flows the fund would see. Cash a fund sale leaves with the picks counts in their return.
+- **Prices** (`load_prices`): Yahoo closes in NOK, `5y` or `max` back to the first transaction. Holdings use prices adjusted for splits only (`auto_adjust=False`), because their dividends are already cash in the ledger; benchmarks use total-return prices. A benchmark without a price at the first flow is left out with a note.
+- **Prices from your own trades** (`trade_prices`): cash over shares on each buy or sale, carried forward. Used for a holding with no Yahoo history (delisted after a takeover, a fund Yahoo doesn't carry), and for one whose Yahoo prices are more than 25% off the trades by the median ratio (`price_mismatches`): a wrong ticker, or history adjusted for an event the ledger doesn't hold (seen: a small cap whose Yahoo history sat 2.5x above every trade). Its gain then shows on the trade days.
+- **Listing gaps:** shares received a day or two before a listing's first close (a takeover paid in new shares) take that close, up to `BACKFILL_DAYS` (5) back.
+
+**Nordnet's transaction export** (`nordnet.read_nordnet_transactions`): UTF-16, tab-separated, "Valuta" five times (the amount's currency is the column after Beløp), one file for the accounts chosen. The trade date (Handelsdag) is the day. Types map to kinds in `_CASH_KINDS`, `_TRADES`, `_SECURITIES` and `_TRANSFERS`; an unknown type is refused, so each new one is added on purpose. Learned from the real exports of both accounts (AF from 2024, ASK from 2023): the parser reproduces every position to the share and each account's cash to the øre, and the value it computes is within 1% of Nordnet's:
+
+- Deposits: INNSKUDD (also internal transfers from another account), Overføring via Trustly; withdrawals: UTTAK INTERNT.
+- Withholding tax KUPONGSKATT is its own line under each foreign dividend (Germany adds TYSK SOLI SKATT UTBY); TILBAKEBETALING (paid-in capital back) is cash like a dividend; DEBETRENTE and OVERBELÅNINGSRENTE are interest; PLATTFORMAVGIFT, its correction (PLATTFORMAVG KORR) and a fund's fee rebate are fees.
+- A reverse split is two lines on new and old ISINs (SPLITT UTTAK/INNLEGG VP); with both ISINs mapped to one ticker it is folded into the earlier share counts, since Yahoo's prices are split adjusted. The fractional share left is removed (SLETTING DESIM. UTTA, no cash) and paid out (SLETTING DESIM. LIKV).
+- An ISIN change is BYTTE UTTAK/INNLEGG VP, 1:1, netting out under one ticker; a fund merger is the same pair on two share classes.
+- A takeover paid in shares and cash: the old shares go (INNLØSN. UTTAK VP; its Beløp is not cash), the buyer's shares come in (UTSKILLING FISJON IN, no cash) and the cash comes in on its own line (INNL. VP LIKVID). A spin-off is UTSKILLING FISJON IN alone.
+- Shares moved between accounts carry no cash: coming in (INNLEGG OVERFØRING, also from another bank) they become a deposit at Antall x Kurs and a buy; going out (UTTAK VP) a sale and a withdrawal at the same value, so between your own accounts the two legs cancel in the total.
+
 ## Tracking
 
 - **Watchlist:** `watchlist.toml`, one table per ticker (thesis, added, target, stop). Gitignored.

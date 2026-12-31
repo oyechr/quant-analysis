@@ -2,7 +2,7 @@
 CLI Interface for Quantitative Analysis Tool
 
 Provides subcommands: report, score, screen, vet, compare, chat, discover, watch,
-import-portfolio, review, rebalance, harvest, watchlist, changes, journal, snapshot, backtest,
+import-portfolio, review, rebalance, harvest, performance, watchlist, changes, journal, snapshot, backtest,
 statements
 Install with: pip install -e .
 Usage: quant report AAPL
@@ -69,6 +69,7 @@ COMMANDS = (
     portfolio.review,
     portfolio.rebalance,
     portfolio.harvest,
+    portfolio.performance,
     track.watchlist,
     track.changes,
     track.journal,

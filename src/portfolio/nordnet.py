@@ -24,17 +24,36 @@ the web app is the input. Two layouts are known:
 - "Beholdningstabell eksport, kontono. <account>, <date>.csv" (2026), with the
   name column "Handel"
 
+The transaction export ("transactions-and-notes-export.csv", UTF-16,
+tab-separated, one file for the accounts chosen in the web app) is read by
+`read_nordnet_transactions` into the ledger `performance.py` measures.
+Instruments are mapped to tickers by ISIN (`isins.csv`, `isin,ticker`).
+
 Real holdings belong in the gitignored `portfolio/` folder.
 """
 
 import csv
+import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 
 from ..utils.files import atomic_write
+from .performance import (
+    BUY,
+    DEPOSIT,
+    DIVIDEND,
+    FEE,
+    INTEREST,
+    SELL,
+    TAX,
+    WITHDRAWAL,
+    Transaction,
+)
 
 PORTFOLIO_COLUMNS = ["ticker", "name", "account", "shares", "cost_basis", "currency", "cost_nok"]
 
@@ -140,3 +159,173 @@ def _nordnet_number(value: object) -> float:
         return float(text)
     except ValueError:
         return float("nan")
+
+
+# ==================== Transactions ====================
+
+# Transaction types (upper case) -> ledger kind, for lines that move cash only
+_CASH_KINDS = {
+    "INNSKUDD": DEPOSIT,
+    "OVERFØRING VIA TRUSTLY": DEPOSIT,
+    "UTTAK INTERNT": WITHDRAWAL,
+    "UTTAK": WITHDRAWAL,
+    "UTBYTTE": DIVIDEND,
+    "TILBAKEBETALING": DIVIDEND,  # a return of paid-in capital: cash, shares unchanged
+    "KUPONGSKATT": TAX,  # withholding tax on a dividend
+    "TYSK SOLI SKATT UTBY": TAX,  # German solidarity surcharge on a dividend
+    "DEBETRENTE": INTEREST,
+    "OVERBELÅNINGSRENTE": INTEREST,
+    "KREDITRENTE": INTEREST,
+    "PLATTFORMAVGIFT": FEE,
+    "TILBAKEBET. FOND AVG": FEE,  # a fund's fee rebate (positive)
+    "PLATTFORMAVG KORR": FEE,  # a platform fee corrected (positive)
+    "SLETTING DESIM. LIKV": SELL,  # the cash for a fractional share taken out
+    "INNL. VP LIKVID": SELL,  # the cash part of a takeover (shares: INNLØSN. UTTAK VP)
+}
+_TRADES = {"KJØPT": (BUY, 1.0), "SALG": (SELL, -1.0)}
+# Share changes without cash: splits, ISIN exchanges, fractional shares
+# removed, spin-offs and takeovers (shares out, the new company's shares in)
+_SECURITIES = {
+    "SPLITT INNLEGG VP": 1.0,
+    "SPLITT UTTAK VP": -1.0,
+    "BYTTE INNLEGG VP": 1.0,
+    "BYTTE UTTAK VP": -1.0,
+    "SLETTING DESIM. UTTA": -1.0,
+    "UTSKILLING FISJON IN": 1.0,
+    "INNLØSN. UTTAK VP": -1.0,
+}
+# Shares moved between your own accounts: valued at the price on the line,
+# a deposit and a buy coming in, a sale and a withdrawal going out
+_TRANSFERS = {"INNLEGG OVERFØRING": 1.0, "UTTAK VP": -1.0}
+_SPLITS = ("SPLITT UTTAK VP", "SPLITT INNLEGG VP")
+UNMAPPED_PREFIX = "ISIN "
+
+
+def load_isin_map(path: Path) -> dict[str, str]:
+    """ISIN -> Yahoo ticker, from an `isin,ticker` CSV (missing file: empty)."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8", newline="") as f:
+        return {
+            row["isin"].strip().upper(): row["ticker"].strip().upper()
+            for row in csv.DictReader(f)
+            if row.get("isin") and row.get("ticker")
+        }
+
+
+def read_nordnet_transactions(
+    path: Path, isin_map: Mapping[str, str], labels: Mapping[str, str] | None = None
+) -> tuple[list[Transaction], dict[str, str]]:
+    """
+    Nordnet's transaction export as a ledger in NOK, oldest first, and the
+    ISINs with no ticker in `isin_map` (ISIN -> name). Their lines keep the
+    ticker "ISIN <isin>", so they show as unpriced. `labels` renames
+    accounts (number -> ASK or AF).
+
+    The trade date is the day. A split whose two lines map to one ticker is
+    folded into the earlier share counts, since Yahoo's prices are split
+    adjusted. Unknown transaction types are refused, so a new one is added
+    here on purpose.
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    with path.open(encoding=encoding, newline="") as f:
+        rows = list(csv.reader(f, delimiter="\t"))
+    if not rows:
+        raise ValueError(f"{path.name}: empty")
+    header = [c.replace("\u00a0", " ").strip().lower() for c in rows[0]]
+    need = ["handelsdag", "portefølje", "transaksjonstype", "isin", "antall", "kurs", "beløp"]
+    missing = [c for c in need if c not in header]
+    if missing:
+        raise ValueError(f"{path.name}: not a Nordnet transaction export (missing {missing})")
+    col = {name: header.index(name) for name in need}
+    # "Valuta" appears five times: the amount's currency is the column after Beløp
+    amount_ccy = col["beløp"] + 1
+    rate_col = header.index("vekslingskurs") if "vekslingskurs" in header else None
+    labels = dict(labels or {})
+
+    unmapped: dict[str, str] = {}
+    unknown: set[str] = set()
+    ledger: list[tuple[date, int, str, Transaction]] = []
+    for n, row in enumerate(rows[1:]):
+        if not any(cell.strip() for cell in row):
+            continue
+        row = row + [""] * (len(header) - len(row))
+        kind = row[col["transaksjonstype"]].strip().upper()
+        day = date.fromisoformat(row[col["handelsdag"]].strip())
+        account = row[col["portefølje"]].strip()
+        account = labels.get(account, account)
+        isin = row[col["isin"]].strip().upper()
+        ticker = None
+        if isin:
+            ticker = isin_map.get(isin)
+            if ticker is None:
+                unmapped[isin] = row[header.index("verdipapir")] if "verdipapir" in header else ""
+                ticker = UNMAPPED_PREFIX + isin
+        amount = _number(row[col["beløp"]])
+        if amount and row[amount_ccy].strip().upper() not in ("", "NOK"):
+            raise ValueError(f"{path.name}, line {n + 2}: an amount in {row[amount_ccy]}, not NOK")
+        shares = _number(row[col["antall"]])
+
+        def add(t: Transaction, kind: str = kind, n: int = n) -> None:
+            ledger.append((t.day, n, kind, t))
+
+        if kind in _TRADES:
+            ledger_kind, sign = _TRADES[kind]
+            add(Transaction(day, account, ledger_kind, amount, ticker, sign * shares))
+        elif kind in _CASH_KINDS:
+            add(Transaction(day, account, _CASH_KINDS[kind], amount, ticker if amount else None))
+        elif kind in _SECURITIES:
+            sign = _SECURITIES[kind]
+            add(Transaction(day, account, BUY if sign > 0 else SELL, 0.0, ticker, sign * shares))
+        elif kind in _TRANSFERS and ticker:
+            sign = _TRANSFERS[kind]
+            rate = _number(row[rate_col]) if rate_col is not None else 0.0
+            value = shares * _number(row[col["kurs"]]) * (rate or 1.0)
+            flow = DEPOSIT if sign > 0 else WITHDRAWAL
+            trade = BUY if sign > 0 else SELL
+            add(Transaction(day, account, flow, sign * value))
+            add(Transaction(day, account, trade, -sign * value, ticker, sign * shares))
+        elif kind in _TRANSFERS:
+            add(Transaction(day, account, DEPOSIT if _TRANSFERS[kind] > 0 else WITHDRAWAL, amount))
+        else:
+            unknown.add(kind)
+    if unknown:
+        raise ValueError(f"{path.name}: unknown transaction type(s) {sorted(unknown)}; add them")
+    ledger.sort(key=lambda x: (x[0], x[1]))
+    return _fold_splits(ledger), unmapped
+
+
+def _fold_splits(ledger: list[tuple[date, int, str, Transaction]]) -> list[Transaction]:
+    """
+    Fold each split (an out and an in line, one ticker, one day) into the share
+    counts before it: they are scaled by in / out and the two lines dropped.
+    """
+    rows = list(ledger)
+    splits: dict[tuple[date, str, str], dict[str, float]] = {}
+    for day, _, kind, t in rows:
+        if kind in _SPLITS and t.ticker:
+            splits.setdefault((day, t.account, t.ticker), {})[kind] = abs(t.shares)
+    for (day, account, ticker), legs in splits.items():
+        before, after = legs.get("SPLITT UTTAK VP"), legs.get("SPLITT INNLEGG VP")
+        if not before or not after:
+            continue
+        ratio = after / before
+        folded = []
+        for d, n, kind, t in rows:
+            if t.account == account and t.ticker == ticker:
+                if d == day and kind in _SPLITS:
+                    continue
+                if d < day and t.shares:
+                    t = replace(t, shares=t.shares * ratio)
+            folded.append((d, n, kind, t))
+        rows = folded
+    return [t for _, _, _, t in rows]
+
+
+def _number(value: object) -> float:
+    """A Nordnet number, 0 when blank."""
+    number = _nordnet_number(value)
+    return 0.0 if math.isnan(number) else number

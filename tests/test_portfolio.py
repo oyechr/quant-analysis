@@ -232,3 +232,194 @@ def test_an_export_without_nok_columns_leaves_the_nok_cost_blank(tmp_path):
     path = tmp_path / "aksjelister_konto-44440000_1.1.2026.csv"
     path.write_text("Navn\tValuta\tAntall\tGAV\nTest Corp\tUSD\t10\t50,25\n", encoding="utf-16")
     assert pd.isna(read_nordnet_holdings(path).loc[0, "cost_nok"])
+
+
+# ==================== Nordnet's transaction export ====================
+
+TX_HEADER = (
+    "Id\tBokføringsdag\tHandelsdag\tOppgjørsdag\tPortefølje\tTransaksjonstype\tVerdipapir"
+    "\tISIN\tAntall\tKurs\tRente\tTotale Avgifter\tValuta\tBeløp\tValuta\tKjøpsverdi"
+    "\tValuta\tResultat\tValuta\tTotalt antall\tSaldo\tVekslingskurs\tTransaksjonstekst"
+)
+
+
+def _tx_row(day, kind, amount="", name="", isin="", shares="", price="", rate=""):
+    cells = [""] * 23
+    cells[0], cells[1], cells[2], cells[3] = "1", day, day, day
+    cells[4], cells[5], cells[6], cells[7] = "33330000", kind, name, isin
+    cells[8], cells[9], cells[13], cells[14] = shares, price, amount, "NOK" if amount else ""
+    cells[21] = rate
+    return "\t".join(cells)
+
+
+def _tx_export(tmp_path, rows):
+    path = tmp_path / "transactions-and-notes-export.csv"
+    path.write_text("\n".join([TX_HEADER, *rows]) + "\n", encoding="utf-16")
+    return path
+
+
+ISINS = {"XX0000000001": "OLD", "XX0000000002": "NEW", "XX0000000003": "TRF.OL"}
+
+
+def test_reads_the_transaction_export(tmp_path):
+    from src.portfolio.nordnet import read_nordnet_transactions
+    from src.portfolio.performance import BUY, DEPOSIT, DIVIDEND, FEE, SELL, TAX, WITHDRAWAL
+
+    path = _tx_export(
+        tmp_path,
+        [
+            # newest first, like Nordnet; the parser sorts by trade date
+            _tx_row("2025-03-03", "UTTAK INTERNT", "-500"),
+            _tx_row("2025-02-03", "PLATTFORMAVGIFT", "-0,5"),
+            _tx_row("2025-02-03", "KUPONGSKATT", "-3", "Old Corp", "XX0000000001", "10"),
+            _tx_row("2025-02-03", "UTBYTTE", "20", "Old Corp", "XX0000000001", "10", "2"),
+            _tx_row("2025-01-20", "SALG", "1 100,5", "Old Corp", "XX0000000001", "4", "275"),
+            _tx_row("2025-01-10", "INNLEGG OVERFØRING", "0", "Moved", "XX0000000003", "5", "40"),
+            _tx_row("2025-01-06", "KJØPT", "-2 049", "Old Corp", "XX0000000001", "10", "200"),
+            _tx_row("2025-01-06", "Overføring via Trustly", "3000"),
+            _tx_row("2025-01-06", "KJØPT", "-99", "Mystery", "XX0000000009", "1", "99"),
+        ],
+    )
+    ledger, unmapped = read_nordnet_transactions(path, ISINS, {"33330000": "AF"})
+    assert unmapped == {"XX0000000009": "Mystery"}
+    assert {t.account for t in ledger} == {"AF"}
+    assert [t.day.isoformat() for t in ledger] == sorted(t.day.isoformat() for t in ledger)
+    kinds = [(t.kind, t.amount, t.ticker, t.shares) for t in ledger]
+    assert (DEPOSIT, 3000.0, None, 0.0) in kinds
+    assert (BUY, -2049.0, "OLD", 10.0) in kinds
+    assert (BUY, -99.0, "ISIN XX0000000009", 1.0) in kinds
+    assert (SELL, 1100.5, "OLD", -4.0) in kinds
+    assert (DIVIDEND, 20.0, "OLD", 0.0) in kinds
+    assert (TAX, -3.0, "OLD", 0.0) in kinds
+    assert (FEE, -0.5, None, 0.0) in kinds
+    assert (WITHDRAWAL, -500.0, None, 0.0) in kinds
+    # Shares moved in from another account: a deposit at their value, then a buy
+    assert (DEPOSIT, 200.0, None, 0.0) in kinds
+    assert (BUY, -200.0, "TRF.OL", 5.0) in kinds
+
+
+def test_a_split_is_folded_into_the_earlier_share_counts(tmp_path):
+    from src.portfolio.nordnet import read_nordnet_transactions
+
+    isins = {"XX0000000001": "AMC", "XX0000000002": "AMC", "XX0000000004": "XOM2"}
+    path = _tx_export(
+        tmp_path,
+        [
+            _tx_row("2025-01-06", "KJØPT", "-1000", "AMC.OLD", "XX0000000001", "50", "20"),
+            _tx_row("2025-02-03", "SPLITT UTTAK VP", "", "AMC.OLD", "XX0000000001", "50"),
+            _tx_row("2025-02-03", "SPLITT INNLEGG VP", "", "AMC", "XX0000000002", "10"),
+            _tx_row("2025-02-04", "SLETTING DESIM. UTTA", "", "AMC", "XX0000000002", "0,5"),
+            _tx_row("2025-02-04", "SLETTING DESIM. LIKV", "45", "AMC", "XX0000000002", "0,5"),
+            _tx_row("2025-03-03", "BYTTE UTTAK VP", "", "X", "XX0000000004", "3"),
+            _tx_row("2025-03-03", "BYTTE INNLEGG VP", "", "X", "XX0000000004", "3"),
+        ],
+    )
+    ledger, _ = read_nordnet_transactions(path, isins)
+    amc = [t for t in ledger if t.ticker == "AMC"]
+    assert [t.shares for t in amc] == [10.0, -0.5, 0.0]  # 50 old = 10 new; the split lines go
+    assert sum(t.amount for t in amc) == pytest.approx(-1000.0 + 45.0)
+    assert sum(t.shares for t in ledger if t.ticker == "XOM2") == 0.0  # an exchange nets out
+
+
+def test_a_takeover_a_spin_off_and_a_transfer_out(tmp_path):
+    from src.portfolio.nordnet import read_nordnet_transactions
+    from src.portfolio.performance import BUY, FEE, SELL, TAX, WITHDRAWAL
+
+    isins = {"XX0000000005": "TGT.OL", "XX0000000006": "BUYER", "XX0000000007": "SPIN.OL"}
+    path = _tx_export(
+        tmp_path,
+        [
+            _tx_row("2025-01-06", "KJØPT", "-1000", "Target", "XX0000000005", "10", "100"),
+            # Taken over: the shares go, the buyer's shares and some cash come in
+            _tx_row("2025-03-03", "INNLØSN. UTTAK VP", "600", "Target", "XX0000000005", "10", "60"),
+            _tx_row("2025-03-03", "UTSKILLING FISJON IN", "0", "Buyer", "XX0000000006", "4", "150"),
+            _tx_row("2025-03-03", "INNL. VP LIKVID", "600", "Target", "XX0000000005", "10", "60"),
+            _tx_row("2025-04-01", "UTSKILLING FISJON IN", "0", "Spun", "XX0000000007", "2"),
+            _tx_row("2025-05-02", "TYSK SOLI SKATT UTBY", "-1,5", "Buyer", "XX0000000006", "4"),
+            _tx_row("2025-05-02", "PLATTFORMAVG KORR", "2"),
+            # Shares sent to your other account: a sale at their value, then a withdrawal
+            _tx_row("2025-06-02", "UTTAK VP", "0", "Buyer", "XX0000000006", "4", "160"),
+        ],
+    )
+    ledger, _ = read_nordnet_transactions(path, isins)
+    kinds = [(t.kind, t.amount, t.ticker, t.shares) for t in ledger]
+    assert sum(t.shares for t in ledger if t.ticker == "TGT.OL") == 0.0
+    assert (SELL, 600.0, "TGT.OL", 0.0) in kinds  # the cash once, from INNL. VP LIKVID
+    assert (BUY, 0.0, "SPIN.OL", 2.0) in kinds
+    assert (TAX, -1.5, "BUYER", 0.0) in kinds
+    assert (FEE, 2.0, None, 0.0) in kinds
+    assert (SELL, 640.0, "BUYER", -4.0) in kinds
+    assert (WITHDRAWAL, -640.0, None, 0.0) in kinds
+    assert sum(t.shares for t in ledger if t.ticker == "BUYER") == 0.0
+    assert sum(t.amount for t in ledger) == pytest.approx(-1000 + 600 - 1.5 + 2)
+
+
+def test_an_unknown_transaction_type_is_refused(tmp_path):
+    from src.portfolio.nordnet import read_nordnet_transactions
+
+    path = _tx_export(tmp_path, [_tx_row("2025-01-06", "NOE NYTT", "1")])
+    with pytest.raises(ValueError, match="NOE NYTT"):
+        read_nordnet_transactions(path, {})
+
+
+def test_a_holdings_export_is_not_a_transaction_export(exports):
+    from src.portfolio.nordnet import read_nordnet_transactions
+
+    with pytest.raises(ValueError, match="not a Nordnet transaction export"):
+        read_nordnet_transactions(exports[0], {})
+
+
+def test_cli_performance(fake_market, price_factory, tmp_path):
+    for i, symbol in enumerate(("OLD", "ACWI", "OSEBX.OL", "USDNOK=X")):
+        fake_market.price_overrides[symbol] = price_factory(symbol, days=400, seed=i)
+    fake_market.price_overrides["USDNOK=X"]["Close"] = 10.0
+    fake_market.price_overrides["OLD"]["Close"] = 200.0  # USD; 2000 NOK as traded below
+    path = _tx_export(
+        tmp_path,
+        [
+            _tx_row("2025-09-01", "INNSKUDD", "5000"),
+            _tx_row("2025-09-01", "KJØPT", "-4000", "Old Corp", "XX0000000001", "2", "200"),
+        ],
+    )
+    isins = tmp_path / "isins.csv"
+    isins.write_text("isin,ticker\nXX0000000001,OLD\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--output-dir",
+            str(tmp_path / "data"),
+            "performance",
+            str(path),
+            "--map",
+            str(isins),
+            "--label",
+            "33330000=AF",
+            "--targets",
+            str(tmp_path / "targets.toml"),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    data = __import__("json").loads(result.output)
+    (af,) = data["results"]
+    assert af["label"] == "AF" and af["deposits"] == 5000.0
+    assert {b["name"] for b in af["benchmarks"]} == {"World (ACWI)", "Oslo (OSEBX)"}
+    assert data["price_failures"] == {} and af["missing_prices"] == []
+    assert data["trade_priced"] == {} and data["benchmark_failures"] == {}
+
+    text = CliRunner().invoke(
+        cli,
+        [
+            "--output-dir",
+            str(tmp_path / "data"),
+            "performance",
+            str(path),
+            "--map",
+            str(isins),
+            "--targets",
+            str(tmp_path / "targets.toml"),
+        ],
+    )
+    assert text.exit_code == 0, text.output
+    assert "PERFORMANCE" in text.output and "The same money in a benchmark" in text.output
+    assert "INCOMPLETE" not in text.output

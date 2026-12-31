@@ -7,7 +7,7 @@ This file is the handoff between sessions and looks ahead: read "Next" first, an
 ## Next (updated 2026-12-17)
 
 1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name.
-2. **Phase 11: measure yourself.** Starts as soon as the user sends a sample of Nordnet's transaction export; it decides how much stock picking the portfolio should have, and so how large the core fund should be.
+2. **Phase 11: measure yourself.** `quant performance` is built (17 December) and reconciles both accounts with Nordnet; next, the user's live run, then the rule below. It decides how much stock picking the portfolio should have, and so how large the core fund should be.
 3. **Phase 15: tax in AF and ASK.** Loss harvesting is built (`quant harvest`, 17 December); left: which account each holding belongs in, and the `changes` flag from 1 November.
 4. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
 5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
@@ -28,7 +28,7 @@ Phase numbers are names, not the order; the order is in "Next".
 | 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
 | 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band; cash per account and new names sharing the leftover cash | Done 2026-12-01 ([DESIGN.md](DESIGN.md)) |
 | 16 | A core fund for leftover cash; a written reason before a new name | Built 2026-12-04 ([DESIGN.md](DESIGN.md)); live check pending |
-| 11 | Measure yourself: portfolio return against an index fund | Outline; needs Nordnet's transaction export |
+| 11 | Measure yourself: portfolio return against an index fund | Built 2026-12-17 ([DESIGN.md](DESIGN.md), "Performance"); live run with both accounts and the decision rule left |
 | 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Harvesting built 2026-12-17 ([DESIGN.md](DESIGN.md), "Tax"); placement and the `changes` flag left |
 | 17 | Exposure to oil, the krone and rates; stress tests | Outline |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
@@ -126,11 +126,11 @@ Built 2026-12-04; what it does is in [DESIGN.md](DESIGN.md). Added after the fir
 
 Whether the portfolio beats simply holding an index fund is the most direct evidence there is, and nothing computes it today (`journal lookback` judges single decisions). After Phase 8 it is also what decides how much stock picking the portfolio should hold.
 
-- Input: Nordnet's transaction export (buys, sells, dividends, deposits, withdrawals, fees), one file per account, imported like the holdings.
-- Output: the time-weighted return per account and in total, in NOK, against a global index fund and against OSEBX over the same dates, after costs; and the money-weighted return (what the timing of deposits did).
-- A standing line in `review`: the portfolio against the fund since the first transaction and over the last 12 months.
-- **Reading it:** a year or two of returns can't tell skill from luck in either direction. Write down beforehand, with the user, what result over what period would move money from picks to the fund.
-- Needs from the user: a sample export, to see its columns.
+Built 17 December: the engine, the parser for Nordnet's transaction export and `quant performance`, per account, in total and for the picks without the core fund ([DESIGN.md](DESIGN.md), "Performance"). Left:
+
+- **The user's live run** with both exports, then the decision rule below.
+- **A standing line in `review`:** the total against the fund since the first transaction and over the last 12 months, from a saved ledger, so `review` needs no export each time.
+- **Reading it:** a year or two of returns can't tell skill from luck in either direction (with a tracking error of about 8% a year, a 2%-a-year edge takes decades to show). Write down beforehand, with the user, what result over what period would move money from picks to the fund.
 
 ## Phase 15: Tax in AF and ASK
 

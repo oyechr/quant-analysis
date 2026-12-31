@@ -10,6 +10,7 @@ DATA_DIR = "data"
 WATCHLIST = "watchlist.toml"
 PORTFOLIO = "portfolio/portfolio.csv"
 TICKER_MAP = "portfolio/tickers.csv"
+ISIN_MAP = "portfolio/isins.csv"  # ISIN -> ticker, for the transaction export
 TARGETS = "portfolio/targets.toml"
 JOURNAL = "portfolio/journal.toml"
 

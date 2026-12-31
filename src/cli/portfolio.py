@@ -1,4 +1,4 @@
-"""Your holdings: import-portfolio, review, rebalance, harvest."""
+"""Your holdings: import-portfolio, review, rebalance, harvest, performance."""
 
 from datetime import date
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import click
 
 from ..data_fetcher import DataFetcher
-from ..paths import PORTFOLIO, TARGETS, TICKER_MAP
+from ..paths import ISIN_MAP, PORTFOLIO, TARGETS, TICKER_MAP
 from ..pipeline import AnalysisOptions
 from ..utils.files import atomic_write_text
 from .common import (
@@ -365,6 +365,155 @@ def harvest(ctx, portfolio_file, targets_file, min_loss, workers, base, as_json,
     click.echo(to_json(data) if as_json else render_harvest_text(data))
     if save:
         _save(Path(portfolio_file).parent, "harvest", data, render_harvest_markdown(data))
+
+
+@click.command()
+@click.argument("exports", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--map",
+    "map_path",
+    default=ISIN_MAP,
+    show_default=True,
+    help="CSV mapping ISINs to Yahoo tickers (columns: isin,ticker).",
+)
+@click.option(
+    "--label",
+    "labels",
+    multiple=True,
+    help="Account label, e.g. --label 12345678=ASK (default: the account number).",
+)
+@TARGETS_OPTION
+@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
+@click.option(
+    "--save",
+    is_flag=True,
+    help="Also write performance.json and performance.md next to the targets file.",
+)
+@click.pass_context
+def performance(ctx, exports, map_path, labels, targets_file, as_json, save):
+    """Your return against an index fund, from Nordnet's transaction export.
+
+    Rebuilds each account from its transactions, values it every day at
+    Yahoo's closes in NOK, and compares it with the same deposits and
+    withdrawals put into a benchmark: the core fund ([core] in --targets),
+    world equities (ACWI in NOK) and Oslo (OSEBX). Per account, in total,
+    and for the picks without the core fund.
+
+    \b
+      Return  time-weighted: the investments, not the timing of your money
+      MWR     money-weighted: what your kroner earned, timing included
+
+    EXPORTS are Nordnet's transaction exports ("transactions-and-notes-
+    export.csv"; in the web app: Transaksjoner og notaer, choose the
+    accounts and the whole period, export). Instruments are matched by ISIN
+    with --map; unmatched ones are listed so you can add them and rerun.
+    One without Yahoo history, or whose Yahoo prices are more than 25% off
+    your own trades, is priced from those trades instead.
+
+    \b
+    Examples:
+      quant performance ~/Downloads/transactions-and-notes-export.csv --label 12345678=ASK
+      quant performance export.csv --label 12345678=ASK --label 87654321=AF --save
+    """
+    from ..portfolio import load_targets
+    from ..portfolio.nordnet import UNMAPPED_PREFIX, load_isin_map, read_nordnet_transactions
+    from ..portfolio.performance import (
+        TOTAL,
+        load_prices,
+        measure,
+        measure_accounts,
+        price_mismatches,
+        trade_prices,
+        with_trade_prices,
+        without,
+    )
+    from ..portfolio.render import render_performance_markdown, render_performance_text
+
+    names = dict(_parse_labels(labels))
+    try:
+        isin_map = load_isin_map(Path(map_path))
+        targets = load_targets(Path(targets_file))
+        ledger, unmapped = [], {}
+        for export in exports:
+            found, missing = read_nordnet_transactions(Path(export), isin_map, names)
+            ledger += found
+            unmapped.update(missing)
+    except (ValueError, OSError) as e:
+        raise click.ClickException(str(e)) from e
+    if not ledger:
+        raise click.ClickException("No transactions in the export(s)")
+
+    today = date.today()
+    start = min(t.day for t in ledger)
+    tickers = sorted({t.ticker for t in ledger if t.ticker and t.shares})
+    priced = [t for t in tickers if not t.startswith(UNMAPPED_PREFIX)]
+    fetcher = DataFetcher(cache_dir=ctx.obj["output_dir"])
+    if not as_json:
+        echo_status(f"  {len(ledger)} transactions from {start}; pricing {len(priced)} tickers...")
+    use_cache = ctx.obj["use_cache"]
+    prices, failed = load_prices(fetcher, dict.fromkeys(priced), start, today, use_cache=use_cache)
+    trades = trade_prices(ledger)
+    from_trades = {t: "no history on Yahoo" for t in failed if t in trades}
+    from_trades.update(
+        {
+            t: f"Yahoo's price is {r:.2f}x your trades'"
+            for t, r in price_mismatches(prices, trades).items()
+        }
+    )
+    prices = with_trade_prices(prices, trades, from_trades)
+    failed = {t: reason for t, reason in failed.items() if t not in from_trades}
+    bench_symbols = {
+        **({targets.core: None} if targets.core else {}),
+        "ACWI": "USD",
+        "OSEBX.OL": "NOK",
+    }
+    bench_prices, bench_failed = load_prices(
+        fetcher, bench_symbols, start, today, use_cache=use_cache, total_return=True
+    )
+    bench_names = {
+        targets.core: f"Core fund ({targets.core})",
+        "ACWI": "World (ACWI)",
+        "OSEBX.OL": "Oslo (OSEBX)",
+    }
+    benchmarks = {bench_names.get(s, s): bench_prices[s] for s in bench_prices.columns}
+
+    try:
+        results = [r.to_dict() for r in measure_accounts(ledger, prices, benchmarks, today)]
+        if targets.core and any(t.ticker == targets.core for t in ledger):
+            picks = measure(
+                without(ledger, targets.core),
+                prices,
+                benchmarks,
+                today,
+                label="Picks (no core fund)",
+            )
+            results.append({**picks.to_dict(), "picks": True})
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    data = {
+        "base_currency": "NOK",
+        "end": today.isoformat(),
+        "results": results,
+        "unmapped": unmapped,
+        "price_failures": failed,
+        "benchmark_failures": bench_failed,
+        "trade_priced": from_trades,
+        "total_label": TOTAL,
+    }
+    click.echo(to_json(data) if as_json else render_performance_text(data))
+    if save:
+        _save(Path(targets_file).parent, "performance", data, render_performance_markdown(data))
+
+
+def _parse_labels(labels: tuple[str, ...]) -> list[tuple[str, str]]:
+    """--label 12345678=ASK pairs."""
+    pairs = []
+    for label in labels:
+        number, sep, name = label.partition("=")
+        if not sep or not number.strip() or not name.strip():
+            raise click.BadParameter(f"{label!r}: use ACCOUNT=LABEL", param_hint="--label")
+        pairs.append((number.strip(), name.strip()))
+    return pairs
 
 
 def _run_review(ctx, portfolio_file, config_name, workers, base, targets_file, journal_file, quiet):

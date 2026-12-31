@@ -585,3 +585,168 @@ def render_harvest_text(data: dict[str, Any]) -> str:
 
 def render_harvest_markdown(data: dict[str, Any]) -> str:
     return sections_to_markdown(build_harvest_sections(data))
+
+
+# ==================== Performance ====================
+
+PERFORMANCE_NOTES = [
+    "Return (TWR): the investments' return, chained between deposits and withdrawals, so the "
+    "timing of your money doesn't count. MWR: the yearly rate your kroner earned, timing "
+    "included. Per year only from a year.",
+    "The same money in a benchmark: each deposit bought it on its day and each withdrawal sold "
+    "it, so the values compare directly.",
+    "Picks: everything but the core fund; buying the fund counts as money leaving the picks.",
+    "A year or two can't tell skill from luck: with a tracking error of about 8% a year, a "
+    "2%-a-year edge takes decades to show. Read it against the rule written down beforehand.",
+    "Prices are Yahoo closes in NOK: holdings adjusted for splits only (their dividends are in "
+    "the ledger), benchmarks with dividends reinvested. Costs and withholding tax are in.",
+    "A holding priced from your own trades keeps each trade's price until the next, so its "
+    "gain or loss shows on the day of the trade rather than along the way.",
+]
+
+
+def _signed_share(value: Any) -> str:
+    return f"{float(value):+.1%}" if value is not None else ""
+
+
+def performance_headline(data: dict[str, Any]) -> str:
+    """The total (or the one account) against the first benchmark."""
+    results = [r for r in data.get("results") or [] if not r.get("picks")]
+    if not results:
+        return "No transactions."
+    r = results[-1]
+    text = (
+        f"{r['label']}: {_signed_share(r['twr'])} since {r['start']} "
+        f"({r['years']:.1f} years), worth {_money(r['end_value'], data.get('base_currency', ''))}"
+    )
+    if r.get("benchmarks"):
+        b = r["benchmarks"][0]
+        gap = float(b["difference"])
+        side = "less" if gap >= 0 else "more"
+        text += (
+            f"; {b['name']} {_signed_share(b['twr'])} over the same days, and the same deposits "
+            f"in it would be worth {_money(b['end_value'], data.get('base_currency', ''))}, "
+            f"{abs(gap):,.0f} {side} than yours"
+        )
+    return text
+
+
+def build_performance_sections(data: dict[str, Any]) -> list[Section]:
+    ccy = data.get("base_currency") or ""
+    results = data.get("results") or []
+    blocks: list[Block] = []
+    unpriced = sorted(
+        {t for r in results for t in r.get("missing_prices") or []}
+        | set(data.get("price_failures") or {})
+    )
+    if unpriced:
+        blocks += [
+            f"INCOMPLETE: {len(unpriced)} ticker(s) without prices are valued at zero, so the "
+            "returns below are wrong until they are priced (see the notes).",
+            "",
+        ]
+    blocks.append(performance_headline(data))
+    if results:
+        blocks += [
+            "",
+            Table(
+                [
+                    "Portfolio",
+                    "Since",
+                    "Deposited",
+                    "Withdrawn",
+                    f"Value ({ccy})",
+                    "Return",
+                    "Per year",
+                    "MWR",
+                ],
+                [
+                    [
+                        r["label"],
+                        r["start"],
+                        f"{r['deposits']:,.0f}",
+                        f"{r['withdrawals']:,.0f}",
+                        f"{r['end_value']:,.0f}",
+                        _signed_share(r["twr"]),
+                        _signed_share(r.get("twr_annual")),
+                        _signed_share(r.get("mwr")),
+                    ]
+                    for r in results
+                ],
+                "llrrrrrr",
+            ),
+        ]
+        rows = [
+            [
+                r["label"],
+                b["name"],
+                f"{b['end_value']:,.0f}",
+                f"{b['difference']:+,.0f}",
+                _signed_share(b["twr"]),
+                _signed_share(b.get("twr_annual")),
+            ]
+            for r in results
+            for b in r.get("benchmarks") or []
+        ]
+        if rows:
+            blocks += [
+                "",
+                "The same money in a benchmark:",
+                Table(
+                    [
+                        "Portfolio",
+                        "Benchmark",
+                        f"Value ({ccy})",
+                        "Yours less it",
+                        "Its return",
+                        "Per year",
+                    ],
+                    rows,
+                    "llrrrr",
+                ),
+            ]
+    notes: list[Block] = []
+    unmapped = data.get("unmapped") or {}
+    if unmapped:
+        listed = ", ".join(f"{isin} ({name})" for isin, name in unmapped.items())
+        notes.append(
+            f"No ticker for {len(unmapped)} ISIN(s), valued at zero while held: {listed}. "
+            "Add them to portfolio/isins.csv (isin,ticker) and rerun."
+        )
+    failed = data.get("price_failures") or {}
+    if failed:
+        notes.append(
+            "No prices: "
+            + "; ".join(f"{t} ({reason.split('. ')[0]})" for t, reason in failed.items())
+        )
+    from_trades = data.get("trade_priced") or {}
+    if from_trades:
+        notes.append(
+            "Priced from your own trades: "
+            + "; ".join(f"{t} ({reason})" for t, reason in from_trades.items())
+        )
+    bench_failed = data.get("benchmark_failures") or {}
+    if bench_failed:
+        notes.append(
+            "Benchmark left out, no prices: "
+            + "; ".join(f"{t} ({reason.split('. ')[0]})" for t, reason in bench_failed.items())
+        )
+    for r in results:
+        missing = [t for t in r.get("missing_prices") or [] if t not in failed]
+        if missing:
+            notes.append(
+                f"{r['label']}: held without a price, valued at zero: {', '.join(missing)}"
+            )
+        notes += [f"{r['label']}: {n}" for n in r.get("notes") or []]
+    return [
+        Section("PERFORMANCE", blocks),
+        Section("NOTES", [*notes, *PERFORMANCE_NOTES, "Rule-based estimates, not advice."]),
+    ]
+
+
+def render_performance_text(data: dict[str, Any]) -> str:
+    return sections_to_text(build_performance_sections(data))
+
+
+def render_performance_markdown(data: dict[str, Any]) -> str:
+    return sections_to_markdown(build_performance_sections(data))
