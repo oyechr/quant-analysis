@@ -101,6 +101,44 @@ def _review(call="Watch", score=55.0, weight=0.05, target=0.05, **kwargs):
     return HoldingReview(holding=holding, vet=vet, weight=weight, target_weight=target, **kwargs)
 
 
+class TestKept:
+    """keep = true in targets.toml: held by choice, e.g. employee shares."""
+
+    def test_a_weak_band_holds_instead_of_exiting(self):
+        review = _review(call="Pass", score=40.0, kept=True)
+        action, reasons = decide_action(review)
+        assert action == HOLD
+        assert reasons == ["kept by choice (keep in targets.toml)", "Weak 40.0/100"]
+
+    def test_a_high_red_flag_is_still_review(self):
+        review = _review(call="Pass", flags=["Altman Z-Score in distress zone"], kept=True)
+        assert decide_action(review)[0] == REVIEW
+
+    def test_the_caps_still_trim(self):
+        review = _review(call="Pass", score=40.0, weight=0.12, target=0.04, kept=True)
+        assert decide_action(review)[0] == TRIM
+
+    def test_only_the_score_breaks_of_a_thesis_are_dropped(self):
+        from src.portfolio.review import _find_broken_theses
+
+        today = date.today()
+        decision = Decision("ABC.OL", today, "buy", stop=150.0, min_score=50.0, preset="default")
+        row = {
+            "date": today.isoformat(),
+            "ticker": "ABC.OL",
+            "preset": "default",
+            "price": 137.0,
+            "score": 46.0,
+            "signal": "Weak",
+        }
+        kept = _review(ticker="ABC.OL", kept=True)
+        other = _review(ticker="ABC.OL")
+        _find_broken_theses({"ABC.OL": kept}, [decision], [row])
+        _find_broken_theses({"ABC.OL": other}, [decision], [row])
+        assert kept.thesis_broken == ["below stop 150 (price 137.00)"]
+        assert len(other.thesis_broken) == 3  # stop, minimum score and band
+
+
 class TestDecideAction:
     def test_low_band_exits(self):
         review = _review(call="Pass", score=40.0)

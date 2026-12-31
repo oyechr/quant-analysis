@@ -57,6 +57,8 @@ ACTIONS = ("buy", "add", "trim", "sell")
 OPENING = ("buy", "add")  # actions that carry a thesis to check
 
 THESIS_SCORE_DROP = 10.0  # composite points lost since the decision worth a recheck
+# How the breaks that come from the score or band alone begin (check_thesis)
+SCORE_BREAKS = ("score ", "band ")
 STALE_DAYS = 7  # a latest score older than this is flagged
 SNAPSHOT_MAX_DAYS = 7  # a backdated decision takes a history row at most this old
 

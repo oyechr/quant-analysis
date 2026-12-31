@@ -169,6 +169,16 @@ class TestLoadTargets:
         assert settings.tickers["ABC"].max == 0.05
         assert settings.source == str(path)
 
+    def test_keep_is_a_flag(self, tmp_path):
+        path = tmp_path / "targets.toml"
+        path.write_text('[ticker."abc.ol"]\nkeep = true\n[ticker.XYZ]\nmax = 0.1\n', "utf-8")
+        settings = load_targets(path)
+        assert settings.tickers["ABC.OL"].keep is True
+        assert settings.tickers["XYZ"].keep is False
+        path.write_text('[ticker."abc.ol"]\nkeep = "yes"\n', "utf-8")
+        with pytest.raises(ValueError, match="keep must be true or false"):
+            load_targets(path)
+
     @pytest.mark.parametrize(
         "text, message",
         [

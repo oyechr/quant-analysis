@@ -53,7 +53,7 @@ from ..pipeline import AnalysisOptions
 from ..scoring import ScoringConfig
 from ..scoring.bands import LOW_BANDS
 from ..tracking.history import Row, history_row, load_history
-from ..tracking.journal import Decision, check_journal
+from ..tracking.journal import SCORE_BREAKS, Decision, check_journal
 from ..utils.concurrency import DEFAULT_WORKERS, run_concurrently
 from ..utils.financial import finite_float, to_float
 from ..utils.fx import conversion_rate
@@ -127,6 +127,7 @@ class HoldingReview:
     is_fund: bool = False
     mutual_fund: bool = False  # not an ETF: no commission at Nordnet
     is_core: bool = False  # the core index fund ([core] in targets.toml)
+    kept: bool = False  # keep = true in targets.toml: no Exit from the score alone
     sector: str | None = None
     country: str | None = None
     # earnings_yield, roe (from Yahoo info) for the factor tilts
@@ -396,6 +397,9 @@ def review_portfolio(
 
     if targets.core in reviews:
         reviews[targets.core].is_core = True
+    for ticker, own in targets.tickers.items():
+        if own.keep and ticker in reviews:
+            reviews[ticker].kept = True
     exposure = _exposure(list(reviews.values()), market)
     target_notes = _set_targets(list(reviews.values()), exposure, targets)
     _find_overlaps(list(reviews.values()), exposure.correlations)
@@ -598,11 +602,18 @@ def _find_overlaps(reviews: list[HoldingReview], correlations: pd.DataFrame) -> 
 def _find_broken_theses(
     reviews: dict[str, HoldingReview], journal: Sequence[Decision], history: Sequence[Row]
 ) -> None:
-    """Each holding's open theses that broke, checked as `quant journal ls` does."""
+    """
+    Each holding's open theses that broke, checked as `quant journal ls` does.
+    A kept holding drops the breaks that come from the score or band alone.
+    """
     for check in check_journal(journal, history):
         review = reviews.get(check.decision.ticker)
-        if review is not None and check.broken:
-            review.thesis_broken += check.broken
+        if review is None:
+            continue
+        broken = check.broken
+        if review.kept:
+            broken = [b for b in broken if not b.startswith(SCORE_BREAKS)]
+        review.thesis_broken += broken
 
 
 def is_overweight(weight: float | None, target: float | None) -> bool:
@@ -624,8 +635,10 @@ def has_data(review: HoldingReview) -> bool:
 
 
 def is_exit(review: HoldingReview) -> bool:
-    """A stock with a Weak or Poor band."""
-    return has_data(review) and not review.is_fund and review.signal in LOW_BANDS
+    """A stock with a Weak or Poor band, unless it is kept by choice."""
+    return (
+        has_data(review) and not review.is_fund and not review.kept and review.signal in LOW_BANDS
+    )
 
 
 def is_under_review(review: HoldingReview) -> bool:
@@ -680,6 +693,8 @@ def decide_action(review: HoldingReview) -> tuple[str, list[str]]:
 
     if review.is_core:
         return HOLD, ["core fund: takes the cash left in ASK"]
+    if review.kept:
+        return HOLD, ["kept by choice (keep in targets.toml)", *verdict_reasons[:1]]
     if review.is_fund:
         return HOLD, ["fund: judged on weight and overlap only"]
     if call == LOOK_DEEPER:

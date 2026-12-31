@@ -6,11 +6,13 @@ This file is the handoff between sessions and looks ahead: read "Next" first, an
 
 ## Next (updated 2026-12-31)
 
-1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name.
+1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name. The 31 December run proposed selling the employee shares on the score alone; `keep = true` per ticker (built the same day) stops that.
 2. **Phase 15: the rest.** Placement is built and ran live on 31 December (nothing to move: AF holds no EEA shares). Left: the `changes` flag for harvesting from 1 November, and the checks under "Still to verify".
-3. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
-4. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-5. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
+3. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show; an income portfolio in Oslo leans further into it (the high yields are oil, shipping, salmon and banks).
+4. **Phase 18: retail pitfalls left open.** Dividend traps in `vet`, where an idea came from in the journal, `changes` that speaks only when a rule fires, and spreads in the cost model.
+5. **Phase 11 follow-ups:** the standing line in `review` and the 3-year window.
+6. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
+7. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -32,6 +34,7 @@ Phase numbers are names, not the order; the order is in "Next".
 | 17 | Exposure to oil, the krone and rates; stress tests | Outline |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
 | 13 | Nordic backtest on the snapshot archive | Not before late 2027 (needs 12+ months of snapshots) |
+| 18 | Retail pitfalls left open: dividend traps, idea sources, quieter `changes`, spreads | Planned 2026-12-31 |
 | 12 | Insider cluster buys (SEC Form 4) | Parked until Phase 11 says stock picking earns its keep |
 
 ## What the tool is for
@@ -188,6 +191,16 @@ What the rule commits to, from the outcomes table. It is cheap, and it changes i
 
 When the archive holds 12 or more months: the Phase 8 backtest reading statements and info from the snapshots in place of EDGAR, on `oslo` (or `nordic`), with each month's universe from its manifest, under the same rule. Twelve months gives 12 cross-sections, enough to see a direction and not to decide weights; 24-36 months is the realistic point for a first decision.
 
+## Phase 18: Retail pitfalls left open
+
+Added 2026-12-31, after checking the tool against the documented habits that cost private investors money (Barber and Odean's broker-account studies and those that followed). Trading too often, acting on noise, concentration, taxes and an honest benchmark are covered (Phases 9a, 10, 11, 14, 15, 16); these are not. Each is small; take them in this order.
+
+- **Dividend traps in `vet`.** The picks are for income, and the classic income mistake is buying a high yield that is about to be cut. A flag when a high yield comes with any of: a payout above 100% of earnings or of free cash flow, earnings falling two years running, or net debt rising faster than earnings. `vet` already flags "Dividend not covered"; this joins the pieces into one named trap and shows the yield beside them. Description, not forecast: Phase 8's red-flag caveat applies.
+- **Where an idea came from.** A `source` field on a journal buy (tip, screen, watchlist, own research, employer), and `journal lookback` grouped by it, so after a few years the record says whether tips earn their keep rather than memory (which keeps the hits). With it, a note on a candidate after an extreme run (a 12-month return far above its sector's and a volatility in the top fifth): such lottery-like stocks have done worse on average (Bali, Cakici and Whitelaw 2011). A note, not a block.
+- **`changes` speaks only when a rule fires.** The daily task keeps the snapshot (Phase 13 needs every month) and the score history, but the report leads with, or only shows, what crosses a rule: a broken thesis, a new high red flag, a band change that survives the buffer, a harvest in season. Looking at small daily moves invites trading (myopic loss aversion, Benartzi and Thaler).
+- **Spreads in the cost model.** Moved here from "Open follow-ups" (liquidity and spreads): on thin Oslo shares the spread can be larger than the commission, and the dividend picks lean to them.
+- **Done when** each has offline tests on the fake market and shows on one real holding or candidate in a live run.
+
 ## Phase 12: Insider cluster buys (parked)
 
 SEC Form 4 filings are free on EDGAR and arrive within two business days. Several insiders buying on the open market within a few weeks is a documented positive signal, strongest in small caps; sales say little. It would be one more signal for US listings, where Phase 8 found none that works, and for Oslo insider trades are announced on Newsweb, which has no free API. Take it up only if Phase 11 shows the picks earning their keep.
@@ -203,7 +216,7 @@ Small items carried over from finished phases. None blocks a phase.
 - **Concentration with a core fund:** "Effective positions" and "Top 5" count the core fund as one position, so a larger fund reads as less diversified (22 to 11 effective positions on 17 December, with the fund at a quarter of the portfolio). Show them for the stocks alone beside the total, or count the fund as many small positions.
 - **`review`:** a `--no-peers` option if the first run of a day is too slow; a journal entry straight from a `rebalance` trade.
 - **`screen`:** name the tickers the filters dropped, with the reason (now only in the saved JSON).
-- **Liquidity and spreads:** the cost model leaves out spreads, which on small Oslo shares can be larger than the commission. Show average daily turnover in NOK and an estimated spread (Yahoo's bid and ask, or a high-low estimate), and note a trade above a set share of a day's turnover.
+- **Liquidity and spreads** (now in Phase 18): the cost model leaves out spreads, which on small Oslo shares can be larger than the commission. Show average daily turnover in NOK and an estimated spread (Yahoo's bid and ask, or a high-low estimate), and note a trade above a set share of a day's turnover.
 - **Dates before trading:** `rebalance` notes a trade in a company that reports or goes ex-dividend within the next week (`vet` already shows the next earnings date).
 - **Backtest speed:** 54 ms per ticker-month for the price scores, 80% in `TechnicalAnalyzer`. Compute the indicators once over each ticker's history, then score in a process pool. Stay in Python (decided 2026-10-25). The price-only backtest still uses the price index as benchmark; the fundamentals one uses `^SP500TR`.
 - **Fundamentals backtest coverage:** IQV counts as a member about five years before it joined (its old ticker Q has a new owner, so no rename can be read from the log); BRK-B and V have no share count in company facts, so no value measures; about 40% of companies report no gross profit.

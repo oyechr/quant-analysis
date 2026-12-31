@@ -40,6 +40,9 @@ The targets file (`portfolio/targets.toml`, gitignored) is optional:
     target = 0.10          # fixed target weight
     max = 0.15             # or only a cap of its own
 
+    [ticker."ABC.OL"]      # e.g. employee shares
+    keep = true            # never an Exit from the score alone (flags and caps still apply)
+
     [costs]                # rebalance; defaults: Nordnet's Mini price class
     home_min = 29          # commission per trade, base currency, Nordic markets
     home_rate = 0.0015     # ... or this share of the trade, if more
@@ -127,6 +130,9 @@ def is_home_market(ticker: str) -> bool:
 class TickerTarget:
     target: float | None = None
     max: float | None = None
+    # Held by choice (employee shares, say): no Exit from the score or band
+    # alone; red flags, the journal's own rules and the caps still apply
+    keep: bool = False
 
 
 @dataclass
@@ -173,12 +179,13 @@ def load_targets(path: Path = DEFAULT_TARGETS) -> TargetSettings:
     tickers: dict[str, TickerTarget] = {}
     for ticker, values in _table(raw.get("ticker"), f"{path.name}: [ticker]").items():
         values = _table(values, f"{path.name}: [ticker.{ticker!r}]")
-        bad = set(values) - {"target", "max"}
+        bad = set(values) - {"target", "max", "keep"}
         if bad:
             raise ValueError(f"{path.name}: {ticker}: unknown key(s) {sorted(bad)}")
         tickers[ticker.upper()] = TickerTarget(
             target=_fraction(values.get("target"), f"{ticker} target"),
             max=_fraction(values.get("max"), f"{ticker} max"),
+            keep=_flag(values.get("keep", False), f"{ticker} keep"),
         )
     for name in ("max_position", "max_sector", "min_position"):
         _fraction(getattr(limits, name), name)
@@ -221,6 +228,12 @@ def _limit(value: Any, kind: type, what: str) -> float | int:
     if value < 0:
         raise ValueError(f"{what} can't be negative, got {value!r}")
     return int(value) if kind is int else float(value)
+
+
+def _flag(value: Any, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{what} must be true or false, got {value!r}")
+    return value
 
 
 def _fraction(value: Any, what: str) -> float | None:
