@@ -84,7 +84,14 @@ from .review import (
     value_holding,
 )
 from .targets import EXEMPT_SECTORS, TargetSettings
-from .tax import AF_TAX_RATE, TAX_FREE_ACCOUNTS, TAXABLE_ACCOUNTS, af_gain, trade_cost
+from .tax import (
+    AF_TAX_RATE,
+    EEA_COUNTRIES,
+    TAX_FREE_ACCOUNTS,
+    TAXABLE_ACCOUNTS,
+    af_gain,
+    trade_cost,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -92,42 +99,6 @@ SELL, BUY = "Sell", "Buy"
 CASH = "Cash"  # the line for uninvested cash in the after-trade mix
 FUND_UNITS = 10_000  # mutual fund units are bought to 4 decimals
 NEW_CASH = "new cash"  # --cash: not in an account yet, deposited where it's spent
-
-EEA_COUNTRIES = frozenset(
-    {
-        "Austria",
-        "Belgium",
-        "Bulgaria",
-        "Croatia",
-        "Cyprus",
-        "Czech Republic",
-        "Czechia",
-        "Denmark",
-        "Estonia",
-        "Finland",
-        "France",
-        "Germany",
-        "Greece",
-        "Hungary",
-        "Iceland",
-        "Ireland",
-        "Italy",
-        "Latvia",
-        "Liechtenstein",
-        "Lithuania",
-        "Luxembourg",
-        "Malta",
-        "Netherlands",
-        "Norway",
-        "Poland",
-        "Portugal",
-        "Romania",
-        "Slovakia",
-        "Slovenia",
-        "Spain",
-        "Sweden",
-    }
-)
 
 
 @dataclass
@@ -391,6 +362,13 @@ def propose_trades(
         label = buy_account(r) if account == NEW_CASH else account
         if r.is_fund and account.upper() in TAX_FREE_ACCOUNTS and not r.is_core:
             label += " (check ASK eligibility)"
+        tax_free = [a for a in accounts_for(r) if a.upper() in TAX_FREE_ACCOUNTS]
+        if account.upper() in TAXABLE_ACCOUNTS and tax_free and not r.is_fund:
+            proposal.notes.append(
+                f"{ticker}: bought in {account} with its cash; in {tax_free[0]} its dividends "
+                f"and gains would be taxed only on withdrawal, so move the cash to "
+                f"{tax_free[0]} first (a withdrawal and a deposit; no tax on cash) and buy it there"
+            )
         proposal.trades.append(
             Trade(
                 ticker,

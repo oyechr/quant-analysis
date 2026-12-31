@@ -68,7 +68,7 @@ from .exposure import (
 )
 from .nordnet import PORTFOLIO_COLUMNS
 from .targets import EXEMPT_SECTORS, Limits, TargetSettings, target_weights
-from .tax import TAX_FREE_ACCOUNTS, TAXABLE_ACCOUNTS, find_harvests
+from .tax import TAX_FREE_ACCOUNTS, TAXABLE_ACCOUNTS, find_harvests, find_placements
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +131,7 @@ class HoldingReview:
     country: str | None = None
     # earnings_yield, roe (from Yahoo info) for the factor tilts
     characteristics: dict[str, float | None] = field(default_factory=dict)
+    dividend_yield: float | None = None  # fraction, from Yahoo info (tax placement)
     beta: float | None = None  # vs the world benchmark, in the base currency
     risk_share: float | None = None  # share of portfolio risk (see exposure.py)
     price: float | None = None  # listing currency
@@ -425,6 +426,15 @@ def review_portfolio(
                     reviews.values(), targets.costs, base_currency, targets.limits.min_harvest
                 )
             ],
+            "placement": [
+                p.to_dict()
+                for p in find_placements(
+                    reviews.values(),
+                    targets.costs,
+                    base_currency,
+                    {a for r in reviews.values() for a in r.holding.accounts},
+                )
+            ],
         },
         exposure=exposure,
         history_rows=history,
@@ -475,6 +485,10 @@ def apply_info(review: HoldingReview, info: dict[str, Any]) -> None:
     review.sector = "Fund" if review.is_fund else _clean(info.get("sector"))
     review.country = _clean(info.get("country"))
     review.characteristics = characteristics(info)
+    dividend_yield = finite_float(info.get("dividend_yield"))  # Yahoo gives percent
+    review.dividend_yield = (
+        dividend_yield / 100.0 if dividend_yield and dividend_yield > 0 else None
+    )
     review.price = finite_float(info.get("current_price"))
     review.listing_currency = info.get("currency") or review.holding.currency
 

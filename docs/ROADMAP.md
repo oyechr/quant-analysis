@@ -4,14 +4,13 @@ Goal: make `quant` a tool that improves real decisions about a private portfolio
 
 This file is the handoff between sessions and looks ahead: read "Next" first, and update the status table when something lands. What is already built, and why it is built that way, is in [DESIGN.md](DESIGN.md). How to work on the code is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-## Next (updated 2026-12-17)
+## Next (updated 2026-12-31)
 
 1. **Phase 16 live check.** `quant rebalance` on the real portfolio: the core fund kept at its weight and bought with the cash left in ASK, a note for AF cash, watchlist names with only a screen's text skipped as "no written thesis", and small positions listed in `quant review`. Then `quant rebalance --candidates watchlist` with a thesis written for one name.
-2. **Phase 11: measure yourself.** `quant performance` is built (17 December) and reconciles both accounts with Nordnet; next, the user's live run, then the rule below. It decides how much stock picking the portfolio should have, and so how large the core fund should be.
-3. **Phase 15: tax in AF and ASK.** Loss harvesting is built (`quant harvest`, 17 December); left: which account each holding belongs in, and the `changes` flag from 1 November.
-4. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
-5. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
-6. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
+2. **Phase 15: the rest.** Placement is built and ran live on 31 December (nothing to move: AF holds no EEA shares). Left: the `changes` flag for harvesting from 1 November, and the checks under "Still to verify".
+3. **Phase 17: exposure to oil, the krone and rates, with stress tests.** The largest risk in a Norway-heavy portfolio that `review` doesn't show.
+4. **Phase 9b: apply the outcomes to the weights.** Last of these: it changes inputs that showed no edge either way.
+5. **January 2027:** `quant snapshot --status` should show December with all four Nordic exchanges (set 4 December), and January complete from its first runs.
 
 Small open items are listed under "Open follow-ups" at the end.
 
@@ -28,8 +27,8 @@ Phase numbers are names, not the order; the order is in "Next".
 | 14 | Portfolio fit in `vet`: a candidate's effect on risk, overlap and mix | Done 2026-11-28 ([DESIGN.md](DESIGN.md)) |
 | 10 | Turnover: the band buffer, trading costs in `rebalance`, the symmetric no-trade band; cash per account and new names sharing the leftover cash | Done 2026-12-01 ([DESIGN.md](DESIGN.md)) |
 | 16 | A core fund for leftover cash; a written reason before a new name | Built 2026-12-04 ([DESIGN.md](DESIGN.md)); live check pending |
-| 11 | Measure yourself: portfolio return against an index fund | Built 2026-12-17 ([DESIGN.md](DESIGN.md), "Performance"); live run with both accounts and the decision rule left |
-| 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Harvesting built 2026-12-17 ([DESIGN.md](DESIGN.md), "Tax"); placement and the `changes` flag left |
+| 11 | Measure yourself: portfolio return against an index fund | Built 2026-12-17 ([DESIGN.md](DESIGN.md), "Performance"); rule agreed and first reading 2026-12-31; standing line in `review` left |
+| 15 | Tax in AF and ASK: loss harvesting, and which account a holding belongs in | Harvesting built 2026-12-17, placement 2026-12-31 ([DESIGN.md](DESIGN.md), "Tax"); the `changes` flag left |
 | 17 | Exposure to oil, the krone and rates; stress tests | Outline |
 | 9b | Apply the Phase 8 outcomes to the weights | Outline |
 | 13 | Nordic backtest on the snapshot archive | Not before late 2027 (needs 12+ months of snapshots) |
@@ -52,6 +51,8 @@ Rewritten 2026-11-15, when the Phase 8 results were in. This is the reasoning be
 - **A default home for cash.** When no candidate has a reason beyond its score, a cheap global index fund is the better buy (Phase 16), and adding names past 20-30 adds little diversification: on 1 December, five new names at 2-4% each moved the effective number of positions from 27 to 29.
 - **Fit and tax.** Whether a candidate adds risk the portfolio already has (Phase 14), realising losses in AF for the deduction, and holding each share in the account where it is taxed least (Phase 15). All arithmetic on what is owned.
 - **The macro bet.** Oil, the krone and rates move much of a Norway-heavy portfolio together, under sector labels that hide it (Phase 17).
+
+**What the picks are for** (decided by the user 2026-12-31): income. The core fund carries the market return; the stocks held beside it are chosen for dividends that last (cover, debt, cash flow) and for spread across sectors and macro bets (Phase 14 fit, Phase 17), not for a score. A dividend is not extra return (the price falls by it), so Phase 11 compares total return, and any shortfall against the fund is the price of the preference, measured and bounded by its rule.
 
 **Why a weak signal can't help a portfolio of this size.** As a rule of thumb, an active manager's risk-adjusted edge is about the signal's IC times the square root of the number of independent bets a year. Quant funds make a weak signal pay by applying it to thousands of stocks every month. About 40 holdings, changed a few times a year, would hide even a real IC of 0.02 under noise, before costs. A factor premium, if wanted, is cheaper to hold through a factor fund than to pick by hand.
 
@@ -128,9 +129,22 @@ Whether the portfolio beats simply holding an index fund is the most direct evid
 
 Built 17 December: the engine, the parser for Nordnet's transaction export and `quant performance`, per account, in total and for the picks without the core fund ([DESIGN.md](DESIGN.md), "Performance"). Left:
 
-- **The user's live run** with both exports, then the decision rule below.
+- **First reading done 31 December 2026** (3.3 years, both accounts): picks ahead of the core fund, so no change under the rule. The figures are in the gitignored `portfolio/NOTES.md`. Next reading January 2028.
+- **The last-3-years figure:** `performance` reports since the first transaction only; the rule's 3-year window needs a `--since` start (or a rolling 3-year row) before the history outgrows it.
 - **A standing line in `review`:** the total against the fund since the first transaction and over the last 12 months, from a saved ledger, so `review` needs no export each time.
-- **Reading it:** a year or two of returns can't tell skill from luck in either direction (with a tracking error of about 8% a year, a 2%-a-year edge takes decades to show). Write down beforehand, with the user, what result over what period would move money from picks to the fund.
+
+### Decision rule (agreed by the user 2026-12-31)
+
+Fixed before the live result is read. Drafted without looking at the `performance.md` saved on 17 December.
+
+- **Why it is a cost limit and not a test:** with a tracking error of about 8% a year, three years of returns give the gap a standard error of about 4.6 points a year, so no result in reach proves skill or its absence. Phase 8 and the fund studies say picks don't beat the fund, so the burden is on the picks: a shortfall is acted on before it is significant, and a lead is not rewarded.
+- **What is compared:** the picks without the core fund (`without`), both accounts together, against the same deposits and withdrawals put into the core fund (ACWI in NOK where the fund's prices don't reach back). Money-weighted return, dividends included, over the last 3 years and since the first transaction.
+- **When:** once a year, in January, from the year-end transaction exports. The first reading is January 2027, on the history from 2023.
+- **Behind the fund by more than 3 points a year** over 3 years (or since the start, if that is 2 years or more): half the value in picks moves to the core fund over the following 12 months.
+- **Behind by up to 3 points a year:** no change. The shortfall is the price of the income preference; it is written in the journal with the reading.
+- **Ahead:** no change either. The picks' share does not grow on a lead, which over 3 years is as likely luck as skill.
+- **How money moves:** new deposits and dividends go to the fund first, then sales that cost no tax: inside ASK, or at a loss in AF (`quant harvest`). An AF gain is not sold for this.
+- **Not in the numbers:** Norwegian tax on AF dividends and gains is paid through the tax return, not in the account, so the AF picks read a little better than they are after tax.
 
 ## Phase 15: Tax in AF and ASK
 
@@ -146,13 +160,10 @@ Built 17 December 2026: `quant harvest`, a line in `review`, and Nordnet's NOK c
 
 ### Which account a holding belongs in
 
-A saving that comes back every year, unlike a pick. `rebalance` already keeps non-EEA shares out of ASK; the rest of the placement isn't looked at.
+Built 31 December 2026 (offline): `find_placements`, a "Cheaper in ASK" line in `review`, and a `rebalance` note when an EEA buy lands in AF only because AF has the cash. The model and what it leaves out are in [DESIGN.md](DESIGN.md), "Tax". Left:
 
-- **Checked 17 December** (Skatte-ABC A-10, in DESIGN.md "Tax"): dividends inside ASK are tax-free until withdrawn, and the credit for foreign withholding tax *can apply at a taxable withdrawal*, so it is deferred rather than simply lost, as assumed before. Shielding in ASK is per account, on the lowest deposit balance of the year.
-- **Still to verify:** how the withholding credit works out in practice at a withdrawal (the credit is limited to the Norwegian tax on the same income, and the years differ), and the treaty rates for the countries of the dividend payers held.
-- **In `review`:** holdings in the account where they are taxed more, each with the estimated yearly tax cost (dividend yield × value × the rate difference). Moving one is a sale in one account and a buy in the other, so the one-off cost of moving (commission, FX, and the tax on an AF gain) is shown beside the yearly saving, with the years to break even.
-- **In `rebalance`:** a buy that could go in either account goes where it is taxed least, instead of ASK first.
-- **Done when** the fake portfolio shows a dividend payer in the wrong account with a yearly cost and a break-even that add up.
+- **Live run 31 December:** `review` ran cleanly with no "Cheaper in ASK" line, which is right: AF holds only US and Canadian shares, which ASK can't take. The line is untested on real data until an EEA share sits in AF; the `rebalance` note is meant to keep that from happening.
+- **Still to verify:** how the withholding credit works out at an ASK withdrawal, and the treaty rate for each country of the dividend payers held (15% is assumed for all of the EEA outside Norway); the 2026 shielding rate when it is set in January 2027.
 
 ## Phase 17: Exposure to oil, the krone and rates; stress tests
 

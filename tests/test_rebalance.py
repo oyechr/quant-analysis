@@ -583,6 +583,27 @@ def test_cash_in_an_account_only_buys_what_that_account_can_hold():
     assert "US: new: Look deeper 75/100, but too little cash is left in AF" in p.notes
 
 
+def test_an_eea_buy_in_af_notes_that_ask_would_defer_its_tax():
+    holdings = [
+        _r("A", value=10_000.0, positions=[AccountPosition("ASK", 100, 100.0)]),
+        _r("B", value=10_000.0, positions=[AccountPosition("AF", 100, 100.0)]),
+    ]
+    candidates = [
+        _candidate("NO", 75.0, country="Norway"),
+        _candidate("US", 70.0, country="United States"),
+    ]
+    settings = TargetSettings(limits=Limits(**{**LOOSE, "min_trade": 1000}), costs=FREE)
+    p = propose_trades(holdings, candidates, settings, account_cash={"AF": 8000.0})
+    assert _trades(p)["NO"].account == "AF"
+    assert (
+        "NO: bought in AF with its cash; in ASK its dividends and gains would be taxed only "
+        "on withdrawal, so move the cash to ASK first (a withdrawal and a deposit; no tax on "
+        "cash) and buy it there" in p.notes
+    )
+    # Not for a share ASK can't hold
+    assert not any(n.startswith("US: bought in AF") for n in p.notes)
+
+
 def test_parse_cash():
     from src.cli.portfolio import _parse_cash
 

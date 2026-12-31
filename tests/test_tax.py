@@ -13,16 +13,21 @@ from click.testing import CliRunner
 from src.cli import cli
 from src.portfolio import Holding, HoldingReview, load_targets
 from src.portfolio.render import render_harvest_markdown, render_harvest_text, render_text
-from src.portfolio.review import AccountPosition
+from src.portfolio.review import AccountPosition, apply_info
 from src.portfolio.targets import Costs
 from src.portfolio.tax import (
     AF_TAX_RATE,
+    FOREIGN_WITHHOLDING,
     HARVEST,
     MARGINAL,
+    MOVE,
     NOT_WORTH_IT,
+    SHIELDING_RATE,
     af_gain,
     find_harvests,
+    find_placements,
     trade_cost,
+    yearly_af_saving,
 )
 
 NORDNET = Costs()  # Mini: 29 / 0.15% home, 49 / 0.2% foreign, 0.25% exchange
@@ -201,6 +206,118 @@ class TestRendering:
         text = render_text(data)
         assert "Tax-loss harvest in AF (net after costs, NOK): GOOD 500, SOSO 40" in text
         assert "NOPE" not in text
+
+
+# ==================== Placement: AF or ASK ====================
+
+
+def _eea(ticker, cost_nok, dividend_yield=0.06, country="Norway", account="AF", **kwargs):
+    """100 shares at 100 NOK (10,000 NOK) bought at `cost_nok` a share."""
+    position = AccountPosition(account, 100, cost_nok, cost_nok=cost_nok)
+    return _held(
+        ticker, [position], 100.0, country=country, dividend_yield=dividend_yield, **kwargs
+    )
+
+
+def _place(reviews, accounts=("ASK", "AF"), base="NOK"):
+    return {p.ticker: p for p in find_placements(reviews, NORDNET, base, accounts)}
+
+
+class TestYearlySaving:
+    def test_home_dividend_above_the_shielding_is_taxed_in_af(self):
+        assert yearly_af_saving(600.0, 288.0, 0.0) == pytest.approx(312.0 * AF_TAX_RATE)
+
+    def test_a_dividend_within_the_shielding_saves_nothing(self):
+        assert yearly_af_saving(250.0, 288.0, 0.0) == 0.0
+
+    def test_foreign_withholding_is_paid_in_either_account(self):
+        withheld = FOREIGN_WITHHOLDING * 600.0
+        assert yearly_af_saving(600.0, 288.0, FOREIGN_WITHHOLDING) == pytest.approx(
+            312.0 * AF_TAX_RATE - withheld
+        )
+        # The credit is capped at the Norwegian tax: below the withholding, nothing to save
+        assert yearly_af_saving(600.0, 600.0, FOREIGN_WITHHOLDING) == 0.0
+
+
+class TestPlacement:
+    def test_a_gain_makes_the_move_cost_tax_and_two_trades(self):
+        # Value 10,000, NOK cost 8,000: dividend 600, shielding 288, gain 2,000
+        p = _place([_eea("EQ.OL", 80.0)])["EQ.OL"]
+        assert p.dividend == pytest.approx(600.0)
+        assert p.shielding == pytest.approx(8000.0 * SHIELDING_RATE)
+        assert p.yearly_saving == pytest.approx((600.0 - 288.0) * AF_TAX_RATE)
+        assert p.tax_on_move == pytest.approx(2000.0 * AF_TAX_RATE)
+        assert (p.sell_cost, p.buy_cost) == (29.0, 29.0)  # home minimum each way
+        assert p.one_off == pytest.approx(2000.0 * AF_TAX_RATE + 58.0)
+        assert p.break_even_years == pytest.approx(p.one_off / p.yearly_saving)
+        assert 3 < p.break_even_years < 10
+        assert p.verdict == MARGINAL
+
+    def test_a_loss_pays_for_the_move(self):
+        p = _place([_eea("LOSS.OL", 120.0)])["LOSS.OL"]
+        assert p.gain == pytest.approx(-2000.0)
+        assert p.one_off < 0
+        assert p.break_even_years is None
+        assert p.verdict == MOVE
+
+    def test_a_high_yield_without_a_gain_moves(self):
+        p = _place([_eea("HIGH.OL", 100.0, dividend_yield=0.10)])["HIGH.OL"]
+        assert p.break_even_years == pytest.approx(58.0 / ((1000.0 - 360.0) * AF_TAX_RATE))
+        assert p.verdict == MOVE
+
+    def test_a_large_gain_and_a_small_saving_is_not_worth_it(self):
+        p = _place([_eea("RISEN.OL", 30.0, dividend_yield=0.03)])["RISEN.OL"]
+        assert p.break_even_years > 10
+        assert p.verdict == NOT_WORTH_IT
+
+    def test_foreign_eea_dividends_count_the_withholding(self):
+        p = _place([_eea("SE.ST", 80.0, country="Sweden")])["SE.ST"]
+        assert p.withholding_rate == FOREIGN_WITHHOLDING
+        assert p.yearly_saving == pytest.approx(312.0 * AF_TAX_RATE - 0.15 * 600.0)
+
+    def test_what_is_left_out(self):
+        reviews = [
+            _eea("US", 80.0, country="United States"),  # ASK can't hold it
+            _eea("INASK.OL", 80.0, account="ASK"),  # already there
+            _eea("NODIV.OL", 80.0, dividend_yield=None),
+            _eea("SMALL.OL", 80.0, dividend_yield=0.02),  # within the shielding
+            _eea("FUND.OL", 80.0, is_fund=True),
+            _eea("KEEP.OL", 80.0),
+        ]
+        assert list(_place(reviews)) == ["KEEP.OL"]
+
+    def test_only_in_nok_and_with_an_ask(self):
+        reviews = [_eea("EQ.OL", 80.0)]
+        assert _place(reviews, accounts=("AF",)) == {}
+        assert _place(reviews, base="EUR") == {}
+        assert list(_place(reviews, accounts=("af", "ask"))) == ["EQ.OL"]
+
+    def test_quickest_payback_first(self):
+        reviews = [_eea("SLOW.OL", 80.0), _eea("LOSS.OL", 120.0), _eea("FAST.OL", 100.0, 0.1)]
+        assert list(_place(reviews)) == ["LOSS.OL", "FAST.OL", "SLOW.OL"]
+
+    def test_yahoos_percent_yield_becomes_a_fraction(self):
+        r = _eea("EQ.OL", 80.0, dividend_yield=None)
+        apply_info(r, {"dividend_yield": 5.2, "country": "Norway"})
+        assert r.dividend_yield == pytest.approx(0.052)
+        apply_info(r, {"dividend_yield": 0})
+        assert r.dividend_yield is None
+
+    def test_review_lists_moves_worth_doing(self):
+        reviews = [_eea("LOSS.OL", 120.0), _eea("SLOW.OL", 80.0), _eea("RISEN.OL", 30.0, 0.03)]
+        data = {
+            "base_currency": "NOK",
+            "summary": {
+                "placement": [
+                    p.to_dict() for p in find_placements(reviews, NORDNET, "NOK", ("ASK", "AF"))
+                ]
+            },
+            "holdings": [],
+        }
+        text = render_text(data)
+        assert "Cheaper in ASK (AF tax a year deferred, NOK): LOSS.OL 64/yr, a loss covers" in text
+        assert "SLOW.OL 118/yr, pays back in 6.9 years" in text
+        assert "RISEN.OL" not in text
 
 
 # ==================== End to end (fake market) ====================

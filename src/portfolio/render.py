@@ -26,8 +26,8 @@ SCORE_ACTION_NOTE = "* From the score alone: a summary of quality, price and ris
 
 CAVEATS = [
     "Rule-based suggestions from free Yahoo data, not advice.",
-    "Taxes are ignored apart from the AF/ASK note and the AF harvest line; selling outside "
-    "an ASK realizes gains.",
+    "Taxes are ignored apart from the AF/ASK note, the AF harvest line and the ASK placement "
+    "line; selling outside an ASK realizes gains.",
     "Risk, beta and correlations use two years of weekly returns in the base currency.",
     "Factor tilts describe the stocks held (weighted medians); they are not regression loadings.",
     "DCF limits from `quant vet` apply (cyclicals at a capex peak look expensive).",
@@ -162,6 +162,13 @@ def _portfolio_section(data: dict[str, Any]) -> Section:
         blocks.append(
             f"Tax-loss harvest in AF (net after costs, {data.get('base_currency')}): {listed}; "
             "see quant harvest"
+        )
+    placements = [p for p in summary.get("placement") or [] if p.get("verdict") != NOT_WORTH_IT]
+    if placements:
+        listed = ", ".join(_placement_item(p) for p in placements)
+        blocks.append(
+            f"Cheaper in ASK (AF tax a year deferred, {data.get('base_currency')}): {listed}; "
+            "moving is a sale in AF and a buy in ASK"
         )
 
     groups = [
@@ -336,6 +343,13 @@ def _share(value: Any) -> str:
 
 def _pct(value: Any, decimals: int = 1) -> str:
     return f"{float(value):+.{decimals}f}%" if value is not None else ""
+
+
+def _placement_item(p: dict[str, Any]) -> str:
+    """'ABC 420/yr, pays back in 1.4 years' for the review's ASK line."""
+    years = p.get("break_even_years")
+    back = "a loss covers the move" if years is None else f"pays back in {years:.1f} years"
+    return f"{p['ticker']} {p['yearly_saving']:,.0f}/yr, {back}"
 
 
 def _money(value: Any, ccy: str) -> str:
